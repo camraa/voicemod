@@ -27,7 +27,7 @@ VB-Cable n'est pas inclus dans le dépôt ni dans l'installateur : sa licence (V
 
 L'exe est autonome (lié en statique). Il nécessite Windows 10 64 bits ou plus récent ; la capture d'un seul programme demande Windows 10 2004+ ou Windows 11.
 
-**Sous Windows** (MinGW-w64) :
+**Sous Windows** (MinGW-w64) : double-clique sur `BUILD.bat`. S'il manque g++ ou git, il les installe tout seul avec winget (quelques minutes la première fois). Pour le faire à la main :
 ```
 winget install BrechtSanders.WinLibs.POSIX.UCRT
 winget install Git.Git

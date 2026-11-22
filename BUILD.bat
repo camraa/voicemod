@@ -2,6 +2,7 @@
 rem Compile Camra Voice sous Windows avec MinGW-w64 (g++).
 rem   BUILD.bat            -> out\Camra Voice.exe
 rem   BUILD.bat installer  -> + out\Camra Voice Setup.exe (NSIS requis)
+rem g++ et git sont installes automatiquement avec winget s'ils manquent.
 rem Outils : winget install BrechtSanders.WinLibs.POSIX.UCRT   (g++)
 rem          winget install Git.Git                            (git)
 rem          winget install NSIS.NSIS                          (installateur, optionnel)
@@ -9,8 +10,26 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 set IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
-where g++ >nul 2>nul || (echo [ERREUR] g++ introuvable. Installe MinGW-w64 : winget install BrechtSanders.WinLibs.POSIX.UCRT & goto :fin)
-where git >nul 2>nul || (echo [ERREUR] git introuvable. Installe-le : winget install Git.Git & goto :fin)
+rem ---- compilateur g++ (MinGW-w64) : installe automatiquement s'il manque
+where g++ >nul 2>nul && goto :havegcc
+call :findgcc
+if defined GCCBIN goto :setgcc
+echo == Compilateur g++ absent : installation de MinGW-w64 avec winget (quelques minutes)...
+winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT --accept-source-agreements --accept-package-agreements
+call :findgcc
+if not defined GCCBIN (echo [ERREUR] g++ toujours introuvable. Ferme cette fenetre et relance BUILD.bat. & goto :fin)
+:setgcc
+set "PATH=%GCCBIN%;%PATH%"
+:havegcc
+rem ---- git (pour telecharger Dear ImGui) : installe automatiquement s'il manque
+where git >nul 2>nul && goto :havegit
+if not exist "%ProgramFiles%\Git\cmd\git.exe" (
+  echo == git absent : installation avec winget...
+  winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements
+)
+if not exist "%ProgramFiles%\Git\cmd\git.exe" (echo [ERREUR] git introuvable. Ferme cette fenetre et relance BUILD.bat. & goto :fin)
+set "PATH=%ProgramFiles%\Git\cmd;%PATH%"
+:havegit
 set FLAGS=-O2 -std=c++20 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc
 set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
 set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lcomdlg32 -lmfplat -lmfreadwrite -lmfuuid -luuid -lpropsys
@@ -44,3 +63,13 @@ goto :fin
 echo [ERREUR] La compilation a echoue.
 :fin
 pause
+exit /b
+
+rem Cherche g++ installe par winget (WinLibs), MSYS2 ou dans C:\mingw64
+:findgcc
+set "GCCBIN="
+set "WGP=%LOCALAPPDATA%\Microsoft\WinGet\Packages"
+if exist "%WGP%" for /f "delims=" %%D in ('dir /b /ad "%WGP%" ^| findstr /b /i "BrechtSanders.WinLibs"') do if exist "%WGP%\%%D\mingw64\bin\g++.exe" set "GCCBIN=%WGP%\%%D\mingw64\bin"
+if not defined GCCBIN if exist "C:\msys64\ucrt64\bin\g++.exe" set "GCCBIN=C:\msys64\ucrt64\bin"
+if not defined GCCBIN if exist "C:\mingw64\bin\g++.exe" set "GCCBIN=C:\mingw64\bin"
+exit /b
