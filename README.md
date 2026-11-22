@@ -1,0 +1,67 @@
+# Camra Voice
+
+Modificateur de voix pour Windows, façon Voicemod : transforme ta voix en direct dans tes jeux et sur Discord, diffuse le son d'un programme (Spotify…) dans ton micro et joue tes sons avec des raccourcis. Interface façon macOS 27 (Liquid Glass).
+
+## Fonctions
+
+- **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix.
+- **Effets** : hauteur (vocodeur de phase, ±12 demi-tons), saturation, robot (modulation en anneau), bitcrusher, coupe-graves / coupe-aigus, écho, réverbération, suppression du bruit de fond, volume.
+- **Musique dans le micro** : capture le son d'un seul programme (Spotify, Chrome…) et l'envoie dans la vocale. Volume, mode saturé, effet de voix sur la musique, coupure du micro pendant la diffusion.
+- **Soundboard** : mp3, wav, m4a, ogg, flac… avec volume et raccourci par son.
+- **BLAST** : touche à maintenir qui sature tout au maximum.
+- **M'entendre** (retour casque), **micro coupé**, raccourcis globaux qui marchent en jeu.
+- **Zone de notification**, lancement au démarrage, réglages sauvegardés dans `%APPDATA%\Camra Voice\config.ini`.
+
+## Installation (utilisateurs)
+
+Lance `Camra Voice Setup.exe`. L'installateur :
+1. installe Camra Voice dans Program Files (raccourcis, désinstallation dans « Applications installées ») ;
+2. télécharge **VB-Cable** depuis le site officiel (vb-audio.com) et l'installe ;
+3. remet la sortie et le micro par défaut d'avant, que VB-Cable remplace à son installation.
+
+Ensuite, dans le jeu ou sur Discord : micro (périphérique d'entrée) = **CABLE Output (VB-Audio Virtual Cable)**.
+
+VB-Cable n'est pas inclus dans le dépôt ni dans l'installateur : sa licence (VB-Audio, donationware) demande un accord pour toute redistribution. Il est téléchargé depuis la source officielle chez l'utilisateur.
+
+## Compiler
+
+L'exe est autonome (lié en statique). Il nécessite Windows 10 64 bits ou plus récent ; la capture d'un seul programme demande Windows 10 2004+ ou Windows 11.
+
+**Sous Windows** (MinGW-w64) :
+```
+winget install BrechtSanders.WinLibs.POSIX.UCRT
+winget install Git.Git
+winget install NSIS.NSIS        (seulement pour l'installateur)
+BUILD.bat                       -> out\Camra Voice.exe
+BUILD.bat installer             -> + out\Camra Voice Setup.exe
+```
+
+**Sous Linux / WSL** :
+```
+sudo apt install g++-mingw-w64-x86-64-posix git nsis wine64
+./build.sh all                  -> exe + tests + installateur
+```
+
+Dear ImGui est téléchargé automatiquement à une version figée (`third_party/`, ignoré par git).
+
+## Structure
+
+| Fichier | Rôle |
+|---|---|
+| `src/dsp.h` | Effets audio (48 kHz) : vocodeur de phase, filtres, écho, réverbération, voix par défaut |
+| `src/engine.h` | Moteur WASAPI : micro, mélangeur, sortie VB-Cable, retour casque, capture d'un programme, soundboard (Media Foundation), raccourcis, sauvegarde/restauration des périphériques par défaut |
+| `src/main.cpp` | Interface, sauvegarde des réglages, zone de notification, démarrage auto |
+| `src/macui.h` | Habillage macOS 27 : fenêtre sans cadre, pastilles, verre, interrupteurs |
+| `test/dsp_test.cpp` | Tests des effets (hauteur mesurée, écho, saturation, stabilité de chaque voix) |
+| `test/mixer_test.cpp` | Tests du mélangeur (micro, musique, BLAST, soundboard, sauvegarde) |
+| `installer/CamraVoice.nsi` | Installateur NSIS (64 bits, français, VB-Cable depuis vb-audio.com) |
+
+## Ligne de commande
+
+- `--silent` : démarre caché dans la zone de notification (utilisé au démarrage de Windows).
+- `--save-audio-defaults <fichier>` / `--restore-audio-defaults <fichier>` : sauvegarde / restaure la sortie et le micro par défaut de Windows (utilisé par l'installateur autour de l'installation de VB-Cable).
+
+## À savoir
+
+- L'exe et l'installateur ne sont pas signés : Windows SmartScreen affiche un avertissement (« Informations complémentaires » → « Exécuter quand même »).
+- Discord met Spotify en pause si ton compte Spotify est relié à Discord et que tu parles plus de 30 s : c'est la liaison de comptes, pas Camra Voice.

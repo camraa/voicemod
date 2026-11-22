@@ -1,0 +1,21 @@
+# Fichiers générés
+out/
+obj/
+build/
+dist/
+work/
+third_party/
+*.exe
+*.o
+test/dsp_test
+test/*.wav
+
+# Réglages locaux, clés et mots de passe : jamais dans git
+config.json
+*.ini
+*.key
+*.pem
+*.pfx
+*.p12
+.env
+licence_privee/
