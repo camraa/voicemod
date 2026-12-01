@@ -2,6 +2,8 @@
 
 Modificateur de voix pour Windows, façon Voicemod : transforme ta voix en direct dans tes jeux et sur Discord, diffuse le son d'un programme (Spotify…) dans ton micro et joue tes sons avec des raccourcis. Interface façon macOS 27 (Liquid Glass).
 
+**Télécharger** : **[Camra-Voice-Setup.exe](https://github.com/camraa/voicemod/releases/latest/download/Camra-Voice-Setup.exe)** · **[Camra-Voice.exe](https://github.com/camraa/voicemod/releases/latest/download/Camra-Voice.exe)** (installateur conseillé : il installe aussi VB-Cable ; ou l'exe seul, sans installation).
+
 ## Fonctions
 
 - **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix. **Export / import** des voix (fichier `.cfvoix`) pour les garder ou les partager.

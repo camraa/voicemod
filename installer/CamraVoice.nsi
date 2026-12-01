@@ -9,7 +9,7 @@ ManifestDPIAware true
 !define APPNAME   "Camra Voice"
 !define APPKEY    "CamraVoice"
 !define EXENAME   "Camra Voice.exe"
-!define VERSION   "1.0.0"
+!define VERSION   "1.1.0"
 !define PUBLISHER "Camra"
 !define WEBSITE   "https://camra.fr"
 !define CABLE_PACK "45"   ; dernière version connue ; vbcable.ps1 prend la plus récente publiée sur vb-audio.com

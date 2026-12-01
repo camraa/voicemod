@@ -36,3 +36,33 @@ jobs:
           if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "tests bloqués" }
           Get-Content out.txt -Encoding UTF8
           if ($p.ExitCode -ne 0) { throw "$($p.ExitCode) échec(s)" }
+  # Publication : à chaque envoi sur main (tests OK), les exe sont mis dans la Release de la version
+  # (installer/CamraVoice.nsi, VERSION). Rien à compiler pour les utiliser : on les télécharge.
+  release:
+    needs: windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: camra-voice
+          path: art
+      - name: Publier les exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ver=$(grep -oP '!define VERSION\s+"\K[0-9.]+' installer/CamraVoice.nsi)
+          mkdir pub
+          cp "art/Camra Voice Setup.exe" "pub/Camra-Voice-Setup.exe"
+          cp "art/Camra Voice.exe" "pub/Camra-Voice.exe"
+          (cd pub && sha256sum *.exe > SHA256.txt)
+          if gh release view "v$ver" >/dev/null 2>&1; then
+            gh release upload "v$ver" pub/* --clobber
+          else
+            printf '%s\n\n%s\n' "Télécharge l'exe ci-dessous : rien à installer pour le compiler." "Compilé par GitHub Actions à partir du code (commit ${GITHUB_SHA:0:7}). Non signé : SmartScreen peut afficher un avertissement (Informations complémentaires > Exécuter quand même)." > notes.md
+            gh release create "v$ver" pub/* --title "Camra Voice $ver" --notes-file notes.md --target "$GITHUB_SHA"
+          fi
