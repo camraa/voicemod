@@ -72,6 +72,63 @@ static void ResetPresets(VConfig& c) {
     for (auto& d : DefaultPresets()) { Preset p; p.name = d.name; p.fx = d.fx; c.presets.push_back(p); }
 }
 
+static std::string CleanLine(std::string s) { for (auto& ch : s) if (ch == '\n' || ch == '\r') ch = ' '; return s; }
+
+// Une voix au format des réglages (aussi utilisé pour l'export / import des voix)
+static void WritePreset(FILE* f, const Preset& p) {
+    fprintf(f, "[preset]\nname=%s\nhotkey=%d\n", CleanLine(p.name).c_str(), p.hotkey);
+#define X(n, d) fprintf(f, #n "=%g\n", p.fx.n);
+    FX_FIELDS(X)
+#undef X
+}
+static void ReadPresetKey(Preset& p, const std::string& k, const std::string& v) {
+    float fv = (float)atof(v.c_str());
+    if (k == "name") p.name = v; else if (k == "hotkey") p.hotkey = CleanHk(atoi(v.c_str()));
+#define X(n, d) else if (k == #n) p.fx.n = fv;
+    FX_FIELDS(X)
+#undef X
+}
+
+// Export / import des voix : fichier .cfvoix (mêmes lignes que dans config.ini)
+static bool SavePresetsFile(const std::wstring& path, const std::vector<Preset>& v) {
+    std::wstring tmp = path + L".tmp";
+    FILE* f = _wfopen(tmp.c_str(), L"wb");
+    if (!f) return false;
+    fprintf(f, "# Camra Voice - voix\n");
+    for (auto& p : v) WritePreset(f, p);
+    bool ok = !ferror(f);
+    fclose(f);
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+// Ajoute les voix d'un fichier à c (raccourcis retirés, nom déjà pris -> « (2) ») ; nombre ajouté, -1 si illisible
+static int ImportPresetsFile(VConfig& c, const std::wstring& path) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return -1;
+    std::vector<Preset> in;
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        size_t L = strlen(line);
+        while (L && (line[L - 1] == '\n' || line[L - 1] == '\r')) line[--L] = 0;
+        if (!strcmp(line, "[preset]")) { in.emplace_back(); continue; }
+        char* eq = strchr(line, '=');
+        if (!eq || in.empty()) continue;
+        *eq = 0;
+        ReadPresetKey(in.back(), line, eq + 1);
+    }
+    fclose(f);
+    int n = 0;
+    for (auto& p : in) {
+        if (p.name.empty()) p.name = "Voix importée";
+        std::string base = p.name;
+        for (int k = 2; std::any_of(c.presets.begin(), c.presets.end(), [&](const Preset& o) { return o.name == p.name; }); k++)
+            p.name = base + " (" + std::to_string(k) + ")";
+        p.hotkey = 0;                       // un raccourci importé pourrait déjà servir à autre chose
+        c.presets.push_back(p);
+        n++;
+    }
+    return n;
+}
+
 static void SaveConfig(const VConfig& c) {
     std::wstring path = ConfigPath(), tmp = path + L".tmp";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
@@ -83,12 +140,7 @@ static void SaveConfig(const VConfig& c) {
             clean(c.micId).c_str(), clean(c.outId).c_str(), clean(c.monId).c_str(), c.voiceOn, c.hearMyself, c.preset,
             clean(c.musicExe).c_str(), c.musicDb, c.musicSat, c.musicFx, c.musicMuteMic, c.soundsDb, c.soundsMonitor,
             c.hkVoice, c.hkHear, c.hkMute, c.hkMusic, c.hkBlast, c.hkStop, c.closeToTray, c.trayHintShown);
-    for (auto& p : c.presets) {
-        fprintf(f, "[preset]\nname=%s\nhotkey=%d\n", clean(p.name).c_str(), p.hotkey);
-#define X(n, d) fprintf(f, #n "=%g\n", p.fx.n);
-        FX_FIELDS(X)
-#undef X
-    }
+    for (auto& p : c.presets) WritePreset(f, p);
     for (auto& s : c.sounds)
         fprintf(f, "[sound]\nname=%s\npath=%s\nvolDb=%g\nhotkey=%d\n", clean(s.name).c_str(), clean(s.path).c_str(), s.volDb, s.hotkey);
     fclose(f);
@@ -109,11 +161,7 @@ static bool LoadConfig(VConfig& c) {
         *eq = 0; std::string k = line, v = eq + 1;
         float fv = (float)atof(v.c_str()); int iv = atoi(v.c_str());
         if (sect == 1) {
-            Preset& p = c.presets.back();
-            if (k == "name") p.name = v; else if (k == "hotkey") p.hotkey = CleanHk(iv);
-#define X(n, d) else if (k == #n) p.fx.n = fv;
-            FX_FIELDS(X)
-#undef X
+            ReadPresetKey(c.presets.back(), k, v);
         } else if (sect == 2) {
             Sound& s = c.sounds.back();
             if (k == "name") s.name = v; else if (k == "path") s.path = v; else if (k == "volDb") s.volDb = fv; else if (k == "hotkey") s.hotkey = CleanHk(iv);
@@ -358,6 +406,33 @@ static void DeviceCombo(const char* id, std::string& sel, const std::vector<DevI
     }
 }
 
+// ---------- Export / import des voix ----------
+static std::string g_voiceIoMsg;
+static bool g_voiceIoErr = false;
+static const wchar_t* VOICE_FILTER = L"Voix Camra Voice (*.cfvoix)\0*.cfvoix\0Tous les fichiers\0*.*\0";
+
+static void ExportVoicesDialog() {
+    wchar_t file[MAX_PATH] = L"Mes voix.cfvoix";
+    OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = g_hwnd;
+    of.lpstrFilter = VOICE_FILTER; of.lpstrFile = file; of.nMaxFile = MAX_PATH; of.lpstrDefExt = L"cfvoix";
+    of.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetSaveFileNameW(&of)) return;
+    g_voiceIoErr = !SavePresetsFile(file, g_edit.presets);
+    g_voiceIoMsg = g_voiceIoErr ? "Impossible d'écrire ce fichier." : std::to_string(g_edit.presets.size()) + " voix exportée(s).";
+}
+static void ImportVoicesDialog() {
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = g_hwnd;
+    of.lpstrFilter = VOICE_FILTER; of.lpstrFile = file; of.nMaxFile = MAX_PATH;
+    of.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&of)) return;
+    size_t before = g_edit.presets.size();
+    int n = ImportPresetsFile(g_edit, file);
+    g_voiceIoErr = n <= 0;
+    g_voiceIoMsg = n < 0 ? "Fichier illisible." : n == 0 ? "Aucune voix dans ce fichier." : std::to_string(n) + " voix ajoutée(s) (sans raccourci).";
+    if (n > 0) g_preset = (int)before;
+}
+
 // ---------- Onglet VOIX ----------
 static void TabVoice() {
     const float S_ = g_scale;
@@ -391,6 +466,13 @@ static void TabVoice() {
         dl->PopClipRect();
         ImGui::PopID();
     }
+    if (ImGui::SmallButton("Exporter mes voix...")) ExportVoicesDialog();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fichier .cfvoix : copie de secours, autre PC, ou à partager avec tes potes");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Importer des voix...")) ImportVoicesDialog();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ajoute les voix du fichier à ta liste (rien n'est remplacé)");
+    if (!g_voiceIoMsg.empty()) { ImGui::SameLine(); ImGui::TextColored(g_voiceIoErr ? C_RED : C_GREEN, "%s", g_voiceIoMsg.c_str()); }
+    cur = g_preset.load();
     if (cur < 0 || cur >= (int)g_edit.presets.size()) return;
     Preset& pr = g_edit.presets[cur];
     FxParams& f = pr.fx;
@@ -547,8 +629,9 @@ static void TabSounds() {
     ImGui::Separator();
     if (g_edit.sounds.empty()) { ImGui::TextColored(C_MUTED, "Aucun son. Ajoute des mp3 / wav : ils partiront dans la vocale, avec un raccourci si tu veux."); return; }
     int del = -1;
-    if (ImGui::BeginTable("##snd", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY)) {
+    if (ImGui::BeginTable("##snd", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY)) {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 70 * S_);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 80 * S_);
         ImGui::TableSetupColumn("Nom", ImGuiTableColumnFlags_WidthStretch, 3);
         ImGui::TableSetupColumn("Volume", ImGuiTableColumnFlags_WidthStretch, 2);
         ImGui::TableSetupColumn("Raccourci", ImGuiTableColumnFlags_WidthStretch, 2);
@@ -564,6 +647,10 @@ static void TabSounds() {
             int stt = sd->state.load();
             ImGui::BeginDisabled(stt == 2);
             if (ColoredButton(stt == 0 ? "..." : "Jouer", C_ACCENT, ImVec2(-1, 0))) PlaySound_(s.path, s.volDb);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Dans la vocale (et ton casque si l'option est cochée)");
+            ImGui::TableNextColumn();
+            if (ImGui::Button("Écouter", ImVec2(-1, 0))) PlaySound_(s.path, s.volDb, true);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aperçu dans ton casque seulement : personne ne l'entend dans la vocale");
             ImGui::EndDisabled();
             ImGui::TableNextColumn();
             char nb[128]; snprintf(nb, sizeof nb, "%s", s.name.c_str());

@@ -610,30 +610,31 @@ static void MfShutdown() {
     g_mf.ok = false;
 }
 
-struct PlayCmd { std::shared_ptr<SoundData> sd; float gain; bool stopAll; };
+struct PlayCmd { std::shared_ptr<SoundData> sd; float gain; bool stopAll; bool monitorOnly; };
 static std::mutex g_playMx;
 static std::vector<PlayCmd> g_playQ;
-static void PlaySound_(const std::string& path, float volDb) {
+// monitorOnly : aperçu, joué seulement dans ton casque (rien n'est envoyé au jeu)
+static void PlaySound_(const std::string& path, float volDb, bool monitorOnly = false) {
     auto sd = GetSound(path);
     std::lock_guard<std::mutex> l(g_playMx);
-    g_playQ.push_back({ sd, DbToLin(volDb), false });
+    g_playQ.push_back({ sd, DbToLin(volDb), false, monitorOnly });
 }
-static void StopSounds() { std::lock_guard<std::mutex> l(g_playMx); g_playQ.push_back({ nullptr, 0, true }); }
+static void StopSounds() { std::lock_guard<std::mutex> l(g_playMx); g_playQ.push_back({ nullptr, 0, true, false }); }
 static std::atomic<int> g_playingCount{ 0 };
 
 // ---------------------------------------------------------------------------
 //  Mélangeur : produit le son envoyé au jeu (VB-Cable) + le retour casque
 // ---------------------------------------------------------------------------
-struct Voice { std::shared_ptr<SoundData> sd; size_t pos; float gain; };
+struct Voice { std::shared_ptr<SoundData> sd; size_t pos; float gain; bool monitorOnly; };
 
 struct Mixer {
     FxChain voiceFx, musicFx;
     std::vector<Voice> voices;
-    std::vector<float> mic, mus, snd;
+    std::vector<float> mic, mus, snd, preview;
 
     // Calcule n trames stéréo : out (vers le jeu) et mon (retour casque)
     void process(size_t n, const VConfig& cfg, float* out, float* mon) {
-        mic.assign(n, 0.f); mus.assign(n * 2, 0.f); snd.assign(n * 2, 0.f);
+        mic.assign(n, 0.f); mus.assign(n * 2, 0.f); snd.assign(n * 2, 0.f); preview.assign(n * 2, 0.f);
         // micro (avec rattrapage de dérive d'horloge)
         size_t av = g_micRing.size();
         if (av > n + 2880) g_micRing.skip(av - n - 960);
@@ -648,7 +649,7 @@ struct Mixer {
             for (auto& c : g_playQ) {
                 if (c.stopAll) { voices.clear(); continue; }
                 voices.erase(std::remove_if(voices.begin(), voices.end(), [&](const Voice& v) { return v.sd == c.sd; }), voices.end());
-                voices.push_back({ c.sd, 0, c.gain });
+                voices.push_back({ c.sd, 0, c.gain, c.monitorOnly });
             }
             g_playQ.clear();
         }
@@ -657,9 +658,10 @@ struct Mixer {
             if (v.sd->state.load() != 1) continue; // pas encore décodé : il démarrera dès qu'il est prêt
             const auto& p = v.sd->pcm;
             const float g = v.gain * sg * (1.0f / 32767.f);
+            auto& dst = v.monitorOnly ? preview : snd;   // aperçu : casque seulement
             for (size_t i = 0; i < n && v.pos + 1 < p.size(); i++, v.pos += 2) {
-                snd[2 * i] += p[v.pos] * g;
-                snd[2 * i + 1] += p[v.pos + 1] * g;
+                dst[2 * i] += p[v.pos] * g;
+                dst[2 * i + 1] += p[v.pos + 1] * g;
             }
         }
         voices.erase(std::remove_if(voices.begin(), voices.end(), [](const Voice& v) { return v.sd->state.load() == 2 || (v.sd->state.load() == 1 && v.pos + 1 >= v.sd->pcm.size()); }), voices.end());
@@ -687,8 +689,8 @@ struct Mixer {
             peak = std::max(peak, std::max(fabsf(oL), fabsf(oR)));
             if (mon) {
                 float hv = hear ? v : 0.f;
-                mon[2 * i] = Clamp1(hv + (cfg.soundsMonitor ? snd[2 * i] : 0.f));
-                mon[2 * i + 1] = Clamp1(hv + (cfg.soundsMonitor ? snd[2 * i + 1] : 0.f));
+                mon[2 * i] = Clamp1(hv + (cfg.soundsMonitor ? snd[2 * i] : 0.f) + preview[2 * i]);
+                mon[2 * i + 1] = Clamp1(hv + (cfg.soundsMonitor ? snd[2 * i + 1] : 0.f) + preview[2 * i + 1]);
             }
         }
         PeakMax(g_lvlOut, peak);

@@ -72,6 +72,11 @@ int main() {
         check("son joué dans la vocale et dans le casque", Rms(o) > 0.2f && Rms(mon) > 0.2f);
         StopSounds(); o = Run(mx, c);
         check("« tout arrêter » coupe les sons", Rms(o) < 1e-6f);
+        // aperçu (« Écouter ») : casque seulement, rien dans la vocale, même si « entendre les sons » est coupé
+        c.soundsMonitor = false;
+        PlaySound_(full, 0, true); o = Run(mx, c, &mon);
+        check("aperçu : dans le casque, rien dans la vocale", Rms(o) < 1e-6f && Rms(mon) > 0.2f);
+        StopSounds(); Run(mx, c, &mon); c.soundsMonitor = true;
         // un son retiré de la liste est libéré de la mémoire ; un son gardé reste
         std::vector<Sound> keep = { { "x", full, 0, 0 } };
         PruneSounds(keep);
@@ -105,6 +110,25 @@ int main() {
         check("BLAST relâché : arrêté", !g_blast.load());
         check("clic gauche seul refusé comme raccourci", CleanHk(VK_LBUTTON) == 0 && CleanHk(VK_LBUTTON | HK_CTRL) == (VK_LBUTTON | HK_CTRL));
         g_preset = 0;
+    }
+    // 9 ter) export / import des voix
+    {
+        wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
+        std::wstring vf = std::wstring(tmp) + L"camra_voix_test.cfvoix";
+        VConfig src; ResetPresets(src);
+        src.presets[1].hotkey = 'G'; src.presets[1].fx.pitch = -6.5f; src.presets[1].fx.echoMs = 123;
+        Preset mine; mine.name = "Ma voix spéciale"; mine.fx.robotHz = 77; mine.hotkey = VK_F6; src.presets.push_back(mine);
+        check("export des voix : fichier écrit", SavePresetsFile(vf, src.presets));
+        VConfig dst; ResetPresets(dst);
+        size_t before = dst.presets.size();
+        int n = ImportPresetsFile(dst, vf);
+        bool namesOk = dst.presets.size() == before + src.presets.size() && dst.presets[before + 1].name == "Grave (2)" && dst.presets.back().name == "Ma voix spéciale";
+        bool fxOk = dst.presets[before + 1].fx == src.presets[1].fx && dst.presets.back().fx == mine.fx;
+        bool noHk = std::all_of(dst.presets.begin() + before, dst.presets.end(), [](const Preset& p) { return p.hotkey == 0; });
+        check("import des voix : ajoutées, réglages identiques", n == (int)src.presets.size() && namesOk && fxOk);
+        check("import des voix : noms en double renommés, raccourcis retirés", namesOk && noHk);
+        check("import des voix : fichier introuvable refusé", ImportPresetsFile(dst, vf + L".absent") == -1);
+        DeleteFileW(vf.c_str());
     }
     // 10) sauvegarde
     VConfig s = c; s.presets[2].hotkey = 'G' | HK_CTRL | HK_ALT; s.presets[2].fx.pitch = -7.5f; s.musicExe = "chrome.exe"; s.hkBlast = VK_XBUTTON2;

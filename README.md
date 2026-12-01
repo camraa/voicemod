@@ -4,10 +4,10 @@ Modificateur de voix pour Windows, façon Voicemod : transforme ta voix en direc
 
 ## Fonctions
 
-- **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix.
+- **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix. **Export / import** des voix (fichier `.cfvoix`) pour les garder ou les partager.
 - **Effets** : hauteur (vocodeur de phase, ±12 demi-tons), saturation, robot (modulation en anneau), bitcrusher, coupe-graves / coupe-aigus, écho, réverbération, suppression du bruit de fond, volume.
 - **Musique dans le micro** : capture le son d'un seul programme (Spotify, Chrome…) et l'envoie dans la vocale. Volume, mode saturé, effet de voix sur la musique, coupure du micro pendant la diffusion.
-- **Soundboard** : mp3, wav, m4a, ogg, flac… avec volume et raccourci par son (3 min max par son ; un son retiré de la liste libère sa mémoire).
+- **Soundboard** : mp3, wav, m4a, ogg, flac… avec volume et raccourci par son (3 min max par son ; un son retiré de la liste libère sa mémoire). Bouton **Écouter** : aperçu dans ton casque seulement, personne ne l'entend dans la vocale.
 - **BLAST** : touche à maintenir qui sature tout au maximum.
 - **M'entendre** (retour casque), **micro coupé**, raccourcis globaux qui marchent en jeu : une touche, un bouton de souris ou une combinaison (Ctrl / Maj / Alt + touche).
 - **Micro et casque automatiques** : en mode « Automatique », Camra Voice suit le micro et la sortie par défaut de Windows quand ils changent.
@@ -58,7 +58,7 @@ Dear ImGui est téléchargé automatiquement à une version figée (`third_party
 | `src/macui.h` | Habillage macOS 27 : fenêtre sans cadre, pastilles, verre, interrupteurs |
 | `test/dsp_test.cpp` | Tests des effets (hauteur mesurée, écho, saturation, stabilité de chaque voix) |
 | `test/mixer_test.cpp` | Tests du mélangeur (micro, musique, BLAST, soundboard, sauvegarde) |
-| `test/mixer_test.cpp` | (suite) raccourcis et combinaisons, libération des sons, fichier introuvable |
+| `test/mixer_test.cpp` | (suite) raccourcis et combinaisons, libération des sons, fichier introuvable, aperçu dans le casque, export / import des voix |
 | `installer/CamraVoice.nsi` | Installateur NSIS (64 bits, français, VB-Cable depuis vb-audio.com) |
 | `installer/vbcable.ps1` | Téléchargement de la dernière version de VB-Cable + vérification de sa signature |
 | `.github/workflows/build.yml` | Compilation et tests automatiques à chaque envoi |
