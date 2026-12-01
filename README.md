@@ -5,7 +5,7 @@ Modificateur de voix pour Windows, façon Voicemod : transforme ta voix en direc
 ## Fonctions
 
 - **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix. **Export / import** des voix (fichier `.cfvoix`) pour les garder ou les partager.
-- **Effets** : hauteur (vocodeur de phase, ±12 demi-tons), saturation, robot (modulation en anneau), bitcrusher, coupe-graves / coupe-aigus, écho, réverbération, suppression du bruit de fond, volume.
+- **Effets** : hauteur (vocodeur de phase, ±12 demi-tons), saturation, robot (modulation en anneau), bitcrusher, coupe-graves / coupe-aigus, écho, réverbération, suppression du bruit de fond, **réduction de bruit IA** (RNNoise : ventilateur, clavier, souffle ; 10 ms de retard), volume.
 - **Musique dans le micro** : capture le son d'un seul programme (Spotify, Chrome…) et l'envoie dans la vocale. Volume, mode saturé, effet de voix sur la musique, coupure du micro pendant la diffusion.
 - **Soundboard** : mp3, wav, m4a, ogg, flac… avec volume et raccourci par son (3 min max par son ; un son retiré de la liste libère sa mémoire). Bouton **Écouter** : aperçu dans ton casque seulement, personne ne l'entend dans la vocale.
 - **BLAST** : touche à maintenir qui sature tout au maximum.
@@ -46,7 +46,7 @@ sudo apt install g++-mingw-w64-x86-64-posix git nsis wine
 
 **Automatiquement sur GitHub** (`.github/workflows/build.yml`) : à chaque envoi, l'exe et l'installateur sont compilés, les tests des effets tournent sous Linux et les tests du mélangeur sur un vrai Windows. L'exe et l'installateur sont téléchargeables dans l'onglet *Actions* (artefact `camra-voice`).
 
-Dear ImGui est téléchargé automatiquement à une version figée (`third_party/`, ignoré par git).
+Dear ImGui et RNNoise sont téléchargés automatiquement à une version figée (`third_party/`, ignoré par git).
 
 ## Structure
 

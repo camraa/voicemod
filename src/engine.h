@@ -669,6 +669,8 @@ struct Mixer {
 
         int pi = g_preset.load();
         FxParams fx = (pi >= 0 && pi < (int)cfg.presets.size()) ? cfg.presets[pi].fx : FxParams{};
+        FxParams fxMusic = fx;
+        fxMusic.denoise = 0;                     // la réduction de bruit couperait la musique
         bool voiceOn = g_voiceOn.load(), musicOn = g_musicOn.load(), blast = g_blast.load(), hear = g_hear.load();
         bool micOff = g_mute.load() || (musicOn && cfg.musicMuteMic);
         float mg = DbToLin(cfg.musicDb);
@@ -679,7 +681,7 @@ struct Mixer {
             float L = 0, R = 0;
             if (musicOn) {
                 L = mus[2 * i] * mg; R = mus[2 * i + 1] * mg;
-                if (cfg.musicFx && voiceOn) { float x = musicFx.run((L + R) * 0.5f, fx); L = R = x; }
+                if (cfg.musicFx && voiceOn) { float x = musicFx.run((L + R) * 0.5f, fxMusic); L = R = x; }
                 if (cfg.musicSat) { L = Clamp1(tanhf(L * 150.f) * 1.3f); R = Clamp1(tanhf(R * 150.f) * 1.3f); }
             }
             float oL = v + L + snd[2 * i], oR = v + R + snd[2 * i + 1];

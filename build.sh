@@ -10,7 +10,10 @@ cd "$(dirname "$0")"
 IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
-FLAGS="-O2 -std=c++20 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc"
+RNNOISE_REV=6cbfd53eb348a8d394e0757b4025c6ded34eb2b6
+CC=${CC:-x86_64-w64-mingw32-gcc}
+FLAGS="-O2 -std=c++20 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Ithird_party/rnnoise/include -Isrc"
+RN_SRC="denoise rnn rnn_data pitch kiss_fft celt_lpc rnn_reader"
 LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lcomdlg32 -lmfuuid -luuid -lpropsys"
 
 # Dear ImGui, version figée
@@ -22,21 +25,37 @@ if [ ! -f third_party/imgui/imgui.h ]; then
   git -C third_party/imgui checkout -q FETCH_HEAD
 fi
 
+# RNNoise (réduction de bruit, Xiph.Org / Mozilla, BSD), version figée
+if [ ! -f third_party/rnnoise/include/rnnoise.h ]; then
+  echo "== Téléchargement de RNNoise ($RNNOISE_REV)"
+  rm -rf third_party/rnnoise && mkdir -p third_party/rnnoise
+  git -C third_party/rnnoise init -q
+  git -C third_party/rnnoise fetch -q --depth 1 https://github.com/xiph/rnnoise.git $RNNOISE_REV
+  git -C third_party/rnnoise checkout -q FETCH_HEAD
+fi
+
 mkdir -p out obj
+for f in $RN_SRC; do
+  [ -f obj/rn_$f.o ] || $CC -O2 -Ithird_party/rnnoise/include -Ithird_party/rnnoise/src -c third_party/rnnoise/src/$f.c -o obj/rn_$f.o
+done
 for f in imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp backends/imgui_impl_win32.cpp backends/imgui_impl_dx11.cpp; do
   o=obj/$(basename $f .cpp).o
   [ -f $o ] || $CXX $FLAGS -c third_party/imgui/$f -o $o
 done
 $WINDRES -I src src/app.rc -O coff -o obj/app_res.o
 $CXX $FLAGS -municode -mwindows -c src/main.cpp -o obj/main.o
-$CXX -municode -mwindows -static -s obj/main.o obj/app_res.o obj/imgui*.o -o "out/Camra Voice.exe" $LIBS
+$CXX -municode -mwindows -static -s obj/main.o obj/app_res.o obj/imgui*.o obj/rn_*.o -o "out/Camra Voice.exe" $LIBS
 echo "== OK : out/Camra Voice.exe"
 
 if [ "$1" = "test" ] || [ "$1" = "all" ]; then
   echo "== Tests des effets audio (natif)"
-  ${HOSTCXX:-g++} -O2 -std=c++20 test/dsp_test.cpp -o out/dsp_test && ./out/dsp_test
+  mkdir -p obj/natif
+  for f in $RN_SRC; do
+    [ -f obj/natif/rn_$f.o ] || ${HOSTCC:-gcc} -O2 -Ithird_party/rnnoise/include -Ithird_party/rnnoise/src -c third_party/rnnoise/src/$f.c -o obj/natif/rn_$f.o
+  done
+  ${HOSTCXX:-g++} -O2 -std=c++20 -Ithird_party/rnnoise/include test/dsp_test.cpp obj/natif/rn_*.o -o out/dsp_test -lm && ./out/dsp_test
   echo "== Tests du mélangeur (sous Wine si disponible)"
-  $CXX $FLAGS test/mixer_test.cpp -o out/mixer_test.exe -static $LIBS
+  $CXX $FLAGS test/mixer_test.cpp obj/rn_*.o -o out/mixer_test.exe -static $LIBS
   WINE=$(command -v wine64 || command -v wine || true)
   if [ -n "$WINE" ] && [ -z "$NO_WINE" ]; then (cd out && "$WINE" mixer_test.exe); else echo "(Wine absent : lance out/mixer_test.exe sous Windows)"; fi
 fi
