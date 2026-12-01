@@ -4,19 +4,20 @@ Modificateur de voix pour Windows, façon Voicemod : transforme ta voix en direc
 
 ## Fonctions
 
-- **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix.
+- **13 voix** prêtes et réglables : Normal, Grave, Géant, Démon, Aigu, Hélium, Robot, Alien, Talkie-walkie, Téléphone, Cave, Écho, Saturé. Création de tes propres voix, raccourci par voix. **Export / import** des voix (fichier `.cfvoix`) pour les garder ou les partager.
 - **Effets** : hauteur (vocodeur de phase, ±12 demi-tons), saturation, robot (modulation en anneau), bitcrusher, coupe-graves / coupe-aigus, écho, réverbération, suppression du bruit de fond, volume.
 - **Musique dans le micro** : capture le son d'un seul programme (Spotify, Chrome…) et l'envoie dans la vocale. Volume, mode saturé, effet de voix sur la musique, coupure du micro pendant la diffusion.
-- **Soundboard** : mp3, wav, m4a, ogg, flac… avec volume et raccourci par son.
+- **Soundboard** : mp3, wav, m4a, ogg, flac… avec volume et raccourci par son (3 min max par son ; un son retiré de la liste libère sa mémoire). Bouton **Écouter** : aperçu dans ton casque seulement, personne ne l'entend dans la vocale.
 - **BLAST** : touche à maintenir qui sature tout au maximum.
-- **M'entendre** (retour casque), **micro coupé**, raccourcis globaux qui marchent en jeu.
+- **M'entendre** (retour casque), **micro coupé**, raccourcis globaux qui marchent en jeu : une touche, un bouton de souris ou une combinaison (Ctrl / Maj / Alt + touche).
+- **Micro et casque automatiques** : en mode « Automatique », Camra Voice suit le micro et la sortie par défaut de Windows quand ils changent.
 - **Zone de notification**, lancement au démarrage, réglages sauvegardés dans `%APPDATA%\Camra Voice\config.ini`.
 
 ## Installation (utilisateurs)
 
 Lance `Camra Voice Setup.exe`. L'installateur :
 1. installe Camra Voice dans Program Files (raccourcis, désinstallation dans « Applications installées ») ;
-2. télécharge **VB-Cable** depuis le site officiel (vb-audio.com) et l'installe ;
+2. télécharge la dernière version de **VB-Cable** depuis le site officiel (vb-audio.com), vérifie sa signature numérique VB-Audio (un fichier non signé ou modifié n'est jamais lancé), puis l'installe ;
 3. remet la sortie et le micro par défaut d'avant, que VB-Cable remplace à son installation.
 
 Ensuite, dans le jeu ou sur Discord : micro (périphérique d'entrée) = **CABLE Output (VB-Audio Virtual Cable)**.
@@ -38,9 +39,12 @@ BUILD.bat installer             -> + out\Camra Voice Setup.exe
 
 **Sous Linux / WSL** :
 ```
-sudo apt install g++-mingw-w64-x86-64-posix git nsis wine64
+sudo apt install g++-mingw-w64-x86-64-posix git nsis wine
 ./build.sh all                  -> exe + tests + installateur
 ```
+(`NO_WINE=1 ./build.sh all` pour ne pas lancer les tests du mélangeur sous Wine.)
+
+**Automatiquement sur GitHub** (`.github/workflows/build.yml`) : à chaque envoi, l'exe et l'installateur sont compilés, les tests des effets tournent sous Linux et les tests du mélangeur sur un vrai Windows. L'exe et l'installateur sont téléchargeables dans l'onglet *Actions* (artefact `camra-voice`).
 
 Dear ImGui est téléchargé automatiquement à une version figée (`third_party/`, ignoré par git).
 
@@ -54,7 +58,11 @@ Dear ImGui est téléchargé automatiquement à une version figée (`third_party
 | `src/macui.h` | Habillage macOS 27 : fenêtre sans cadre, pastilles, verre, interrupteurs |
 | `test/dsp_test.cpp` | Tests des effets (hauteur mesurée, écho, saturation, stabilité de chaque voix) |
 | `test/mixer_test.cpp` | Tests du mélangeur (micro, musique, BLAST, soundboard, sauvegarde) |
+| `test/mixer_test.cpp` | (suite) raccourcis et combinaisons, libération des sons, fichier introuvable, aperçu dans le casque, export / import des voix |
 | `installer/CamraVoice.nsi` | Installateur NSIS (64 bits, français, VB-Cable depuis vb-audio.com) |
+| `installer/vbcable.ps1` | Téléchargement de la dernière version de VB-Cable + vérification de sa signature |
+| `.github/workflows/build.yml` | Compilation et tests automatiques à chaque envoi |
+| `LICENSE`, `THIRD_PARTY_LICENSES.txt` | Licence de Camra Voice et des composants tiers (Dear ImGui, VB-Cable), installées avec l'app |
 
 ## Ligne de commande
 
@@ -63,5 +71,6 @@ Dear ImGui est téléchargé automatiquement à une version figée (`third_party
 
 ## À savoir
 
+- Windows **N** (sans lecteur multimédia) : installe le « Media Feature Pack » de Microsoft pour la soundboard. Le reste de Camra Voice marche sans.
 - L'exe et l'installateur ne sont pas signés : Windows SmartScreen affiche un avertissement (« Informations complémentaires » → « Exécuter quand même »).
 - Discord met Spotify en pause si ton compte Spotify est relié à Discord et que tu parles plus de 30 s : c'est la liaison de comptes, pas Camra Voice.

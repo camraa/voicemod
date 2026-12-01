@@ -45,6 +45,15 @@ static std::string VkName(int vk) {
     char t[24]; snprintf(t, sizeof t, "Touche 0x%02X", vk);
     return t;
 }
+// Nom d'un raccourci complet : « Ctrl + Maj + G »
+static std::string HkName(int hk) {
+    if (!(hk & HK_VK)) return VkName(0);
+    std::string s;
+    if (hk & HK_CTRL) s += "Ctrl + ";
+    if (hk & HK_SHIFT) s += "Maj + ";
+    if (hk & HK_ALT) s += "Alt + ";
+    return s + VkName(hk & HK_VK);
+}
 
 // ============================================================================
 //  Sauvegarde : %APPDATA%\Camra Voice\config.ini
@@ -63,6 +72,63 @@ static void ResetPresets(VConfig& c) {
     for (auto& d : DefaultPresets()) { Preset p; p.name = d.name; p.fx = d.fx; c.presets.push_back(p); }
 }
 
+static std::string CleanLine(std::string s) { for (auto& ch : s) if (ch == '\n' || ch == '\r') ch = ' '; return s; }
+
+// Une voix au format des réglages (aussi utilisé pour l'export / import des voix)
+static void WritePreset(FILE* f, const Preset& p) {
+    fprintf(f, "[preset]\nname=%s\nhotkey=%d\n", CleanLine(p.name).c_str(), p.hotkey);
+#define X(n, d) fprintf(f, #n "=%g\n", p.fx.n);
+    FX_FIELDS(X)
+#undef X
+}
+static void ReadPresetKey(Preset& p, const std::string& k, const std::string& v) {
+    float fv = (float)atof(v.c_str());
+    if (k == "name") p.name = v; else if (k == "hotkey") p.hotkey = CleanHk(atoi(v.c_str()));
+#define X(n, d) else if (k == #n) p.fx.n = fv;
+    FX_FIELDS(X)
+#undef X
+}
+
+// Export / import des voix : fichier .cfvoix (mêmes lignes que dans config.ini)
+static bool SavePresetsFile(const std::wstring& path, const std::vector<Preset>& v) {
+    std::wstring tmp = path + L".tmp";
+    FILE* f = _wfopen(tmp.c_str(), L"wb");
+    if (!f) return false;
+    fprintf(f, "# Camra Voice - voix\n");
+    for (auto& p : v) WritePreset(f, p);
+    bool ok = !ferror(f);
+    fclose(f);
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+// Ajoute les voix d'un fichier à c (raccourcis retirés, nom déjà pris -> « (2) ») ; nombre ajouté, -1 si illisible
+static int ImportPresetsFile(VConfig& c, const std::wstring& path) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return -1;
+    std::vector<Preset> in;
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        size_t L = strlen(line);
+        while (L && (line[L - 1] == '\n' || line[L - 1] == '\r')) line[--L] = 0;
+        if (!strcmp(line, "[preset]")) { in.emplace_back(); continue; }
+        char* eq = strchr(line, '=');
+        if (!eq || in.empty()) continue;
+        *eq = 0;
+        ReadPresetKey(in.back(), line, eq + 1);
+    }
+    fclose(f);
+    int n = 0;
+    for (auto& p : in) {
+        if (p.name.empty()) p.name = "Voix importée";
+        std::string base = p.name;
+        for (int k = 2; std::any_of(c.presets.begin(), c.presets.end(), [&](const Preset& o) { return o.name == p.name; }); k++)
+            p.name = base + " (" + std::to_string(k) + ")";
+        p.hotkey = 0;                       // un raccourci importé pourrait déjà servir à autre chose
+        c.presets.push_back(p);
+        n++;
+    }
+    return n;
+}
+
 static void SaveConfig(const VConfig& c) {
     std::wstring path = ConfigPath(), tmp = path + L".tmp";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
@@ -74,12 +140,7 @@ static void SaveConfig(const VConfig& c) {
             clean(c.micId).c_str(), clean(c.outId).c_str(), clean(c.monId).c_str(), c.voiceOn, c.hearMyself, c.preset,
             clean(c.musicExe).c_str(), c.musicDb, c.musicSat, c.musicFx, c.musicMuteMic, c.soundsDb, c.soundsMonitor,
             c.hkVoice, c.hkHear, c.hkMute, c.hkMusic, c.hkBlast, c.hkStop, c.closeToTray, c.trayHintShown);
-    for (auto& p : c.presets) {
-        fprintf(f, "[preset]\nname=%s\nhotkey=%d\n", clean(p.name).c_str(), p.hotkey);
-#define X(n, d) fprintf(f, #n "=%g\n", p.fx.n);
-        FX_FIELDS(X)
-#undef X
-    }
+    for (auto& p : c.presets) WritePreset(f, p);
     for (auto& s : c.sounds)
         fprintf(f, "[sound]\nname=%s\npath=%s\nvolDb=%g\nhotkey=%d\n", clean(s.name).c_str(), clean(s.path).c_str(), s.volDb, s.hotkey);
     fclose(f);
@@ -100,22 +161,18 @@ static bool LoadConfig(VConfig& c) {
         *eq = 0; std::string k = line, v = eq + 1;
         float fv = (float)atof(v.c_str()); int iv = atoi(v.c_str());
         if (sect == 1) {
-            Preset& p = c.presets.back();
-            if (k == "name") p.name = v; else if (k == "hotkey") p.hotkey = iv;
-#define X(n, d) else if (k == #n) p.fx.n = fv;
-            FX_FIELDS(X)
-#undef X
+            ReadPresetKey(c.presets.back(), k, v);
         } else if (sect == 2) {
             Sound& s = c.sounds.back();
-            if (k == "name") s.name = v; else if (k == "path") s.path = v; else if (k == "volDb") s.volDb = fv; else if (k == "hotkey") s.hotkey = iv;
+            if (k == "name") s.name = v; else if (k == "path") s.path = v; else if (k == "volDb") s.volDb = fv; else if (k == "hotkey") s.hotkey = CleanHk(iv);
         } else {
             if (k == "micId") c.micId = v; else if (k == "outId") c.outId = v; else if (k == "monId") c.monId = v;
             else if (k == "voiceOn") c.voiceOn = iv; else if (k == "hear") c.hearMyself = iv; else if (k == "preset") c.preset = iv;
             else if (k == "musicExe") c.musicExe = v; else if (k == "musicDb") c.musicDb = fv; else if (k == "musicSat") c.musicSat = iv;
             else if (k == "musicFx") c.musicFx = iv; else if (k == "musicMuteMic") c.musicMuteMic = iv;
             else if (k == "soundsDb") c.soundsDb = fv; else if (k == "soundsMonitor") c.soundsMonitor = iv;
-            else if (k == "hkVoice") c.hkVoice = iv; else if (k == "hkHear") c.hkHear = iv; else if (k == "hkMute") c.hkMute = iv;
-            else if (k == "hkMusic") c.hkMusic = iv; else if (k == "hkBlast") c.hkBlast = iv; else if (k == "hkStop") c.hkStop = iv;
+            else if (k == "hkVoice") c.hkVoice = CleanHk(iv); else if (k == "hkHear") c.hkHear = CleanHk(iv); else if (k == "hkMute") c.hkMute = CleanHk(iv);
+            else if (k == "hkMusic") c.hkMusic = CleanHk(iv); else if (k == "hkBlast") c.hkBlast = CleanHk(iv); else if (k == "hkStop") c.hkStop = CleanHk(iv);
             else if (k == "closeToTray") c.closeToTray = iv; else if (k == "trayHintShown") c.trayHintShown = iv;
         }
     }
@@ -257,7 +314,7 @@ static int g_tab = 0;
 static std::vector<DevInfo> g_mics, g_outs;
 static bool g_cableFound = false;
 static ULONGLONG g_lastDevScan = 0;
-static int* g_capPtr = nullptr; static bool g_capWait = false;
+static int* g_capPtr = nullptr; static bool g_capWait = false; static int g_capMod = 0;
 static float g_dispMic = 0, g_dispOut = 0, g_dispMus = 0;
 
 static const ImVec4 C_ACCENT = ImVec4(0.749f, 0.353f, 0.949f, 1.0f); // violet système macOS
@@ -273,25 +330,42 @@ static bool Toggle(const char* label, bool on, ImVec4 onCol, ImVec2 size) {
     return ColoredButton(label, on ? onCol : ImVec4(0, 0, 0, 0), size);
 }
 
-// Bouton de raccourci : clic puis appuie sur une touche / bouton de souris (Échap = aucun)
+// Bouton de raccourci : clic, puis touche, bouton de souris ou combinaison (Ctrl / Maj / Alt + touche).
+// Échap = aucun raccourci ; clic gauche seul = annuler (il ne peut pas servir de raccourci).
 static void BindVk(const char* id, int& vk, float w) {
     bool cap = g_capPtr == &vk;
-    std::string lab = cap ? std::string("Appuie sur une touche... (Échap = aucun)") : VkName(vk);
+    std::string lab = cap ? std::string("Touche ou combinaison... (Échap = aucun)") : HkName(vk);
     lab += "##"; lab += id;
     if (cap) { float a = 0.55f + 0.25f * sinf((float)ImGui::GetTime() * 6); ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(C_ACCENT.x * a, C_ACCENT.y * a, C_ACCENT.z * a, 1)); }
     else ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_FrameBg]);
-    if (ImGui::Button(lab.c_str(), ImVec2(w, 0)) && !cap) { g_capPtr = &vk; g_capWait = true; g_capturing = true; }
+    if (ImGui::Button(lab.c_str(), ImVec2(w, 0)) && !cap) { g_capPtr = &vk; g_capWait = true; g_capturing = true; g_capMod = 0; }
     ImGui::PopStyleColor();
+    if (cap && ImGui::IsItemHovered()) ImGui::SetTooltip("Clic gauche ailleurs = annuler. Ctrl + clic gauche est possible.");
 }
 static void PollCapture() {
     if (!g_capPtr) return;
-    bool any = false; int hit = 0;
+    bool cur[256] = {}, any = false;
     for (int vk = 1; vk < 255; vk++) {
         if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) continue;
-        if (GetAsyncKeyState(vk) & 0x8000) { any = true; if (!hit) hit = vk; }
+        cur[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        any |= cur[vk];
     }
-    if (g_capWait) { if (!any) g_capWait = false; return; }
-    if (hit) { *g_capPtr = (hit == VK_ESCAPE) ? 0 : hit; g_capPtr = nullptr; g_capturing = false; }
+    if (g_capWait) { if (!any) g_capWait = false; return; }   // on attend que le clic sur le bouton soit relâché
+    auto stop = [] { g_capPtr = nullptr; g_capturing = false; g_capMod = 0; };
+    int key = 0;
+    for (int vk = 1; vk < 255 && !key; vk++) if (cur[vk] && !IsModVk(vk)) key = vk;
+    const int mods = HkModsHeld(cur);
+    if (key) {
+        if (key == VK_ESCAPE) *g_capPtr = 0;
+        else if (key != VK_LBUTTON || mods) *g_capPtr = key | mods;   // clic gauche seul : annule (valeur gardée)
+        stop();
+        return;
+    }
+    // Rien que des modificateurs : soit une touche suit (combinaison), soit on relâche (modificateur seul, ex. « Alt Gr »)
+    int held = 0;
+    for (int vk : { VK_RMENU, VK_LMENU, VK_LSHIFT, VK_RSHIFT, VK_RCONTROL, VK_LCONTROL }) if (cur[vk]) { held = vk; break; }
+    if (held) { if (!g_capMod) g_capMod = held; }
+    else if (g_capMod) { *g_capPtr = g_capMod; stop(); }
 }
 
 static void Meter(const char* label, float v, float w) {
@@ -332,6 +406,33 @@ static void DeviceCombo(const char* id, std::string& sel, const std::vector<DevI
     }
 }
 
+// ---------- Export / import des voix ----------
+static std::string g_voiceIoMsg;
+static bool g_voiceIoErr = false;
+static const wchar_t* VOICE_FILTER = L"Voix Camra Voice (*.cfvoix)\0*.cfvoix\0Tous les fichiers\0*.*\0";
+
+static void ExportVoicesDialog() {
+    wchar_t file[MAX_PATH] = L"Mes voix.cfvoix";
+    OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = g_hwnd;
+    of.lpstrFilter = VOICE_FILTER; of.lpstrFile = file; of.nMaxFile = MAX_PATH; of.lpstrDefExt = L"cfvoix";
+    of.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetSaveFileNameW(&of)) return;
+    g_voiceIoErr = !SavePresetsFile(file, g_edit.presets);
+    g_voiceIoMsg = g_voiceIoErr ? "Impossible d'écrire ce fichier." : std::to_string(g_edit.presets.size()) + " voix exportée(s).";
+}
+static void ImportVoicesDialog() {
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = g_hwnd;
+    of.lpstrFilter = VOICE_FILTER; of.lpstrFile = file; of.nMaxFile = MAX_PATH;
+    of.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&of)) return;
+    size_t before = g_edit.presets.size();
+    int n = ImportPresetsFile(g_edit, file);
+    g_voiceIoErr = n <= 0;
+    g_voiceIoMsg = n < 0 ? "Fichier illisible." : n == 0 ? "Aucune voix dans ce fichier." : std::to_string(n) + " voix ajoutée(s) (sans raccourci).";
+    if (n > 0) g_preset = (int)before;
+}
+
 // ---------- Onglet VOIX ----------
 static void TabVoice() {
     const float S_ = g_scale;
@@ -361,10 +462,17 @@ static void TabVoice() {
         dl->PushClipRect(p, ImVec2(p.x + cw - 6 * S_, p.y + ch), true);
         dl->AddText(ImVec2(p.x + 12 * S_, p.y + 9 * S_), ImGui::GetColorU32(ImGuiCol_Text), g_edit.presets[i].name.c_str());
         if (g_edit.presets[i].hotkey)
-            dl->AddText(g_fontSmall, g_fontSmall->LegacySize * S_, ImVec2(p.x + 12 * S_, p.y + 33 * S_), ImGui::GetColorU32(C_MUTED), ("Raccourci : " + VkName(g_edit.presets[i].hotkey)).c_str());
+            dl->AddText(g_fontSmall, g_fontSmall->LegacySize * S_, ImVec2(p.x + 12 * S_, p.y + 33 * S_), ImGui::GetColorU32(C_MUTED), ("Raccourci : " + HkName(g_edit.presets[i].hotkey)).c_str());
         dl->PopClipRect();
         ImGui::PopID();
     }
+    if (ImGui::SmallButton("Exporter mes voix...")) ExportVoicesDialog();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fichier .cfvoix : copie de secours, autre PC, ou à partager avec tes potes");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Importer des voix...")) ImportVoicesDialog();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ajoute les voix du fichier à ta liste (rien n'est remplacé)");
+    if (!g_voiceIoMsg.empty()) { ImGui::SameLine(); ImGui::TextColored(g_voiceIoErr ? C_RED : C_GREEN, "%s", g_voiceIoMsg.c_str()); }
+    cur = g_preset.load();
     if (cur < 0 || cur >= (int)g_edit.presets.size()) return;
     Preset& pr = g_edit.presets[cur];
     FxParams& f = pr.fx;
@@ -444,7 +552,7 @@ static void TabMusic() {
     float full = ImGui::GetContentRegionAvail().x;
     bool on = g_musicOn.load();
     std::string lab = on ? "DIFFUSION DANS LE MICRO : ON" : "DIFFUSION DANS LE MICRO : OFF";
-    if (g_edit.hkMusic) lab += "   (" + VkName(g_edit.hkMusic) + ")";
+    if (g_edit.hkMusic) lab += "   (" + HkName(g_edit.hkMusic) + ")";
     if (Toggle(lab.c_str(), on, ImVec4(0.75f, 0.25f, 0.55f, 1), ImVec2(full, 54 * S_))) g_musicOn = !on;
     ImGui::TextColored(C_MUTED, "Le son du programme choisi part dans ton micro : tes potes l'entendent dans la vocale. Toi, tu l'entends normalement.");
     ImGui::Dummy(ImVec2(0, 4 * S_));
@@ -521,8 +629,9 @@ static void TabSounds() {
     ImGui::Separator();
     if (g_edit.sounds.empty()) { ImGui::TextColored(C_MUTED, "Aucun son. Ajoute des mp3 / wav : ils partiront dans la vocale, avec un raccourci si tu veux."); return; }
     int del = -1;
-    if (ImGui::BeginTable("##snd", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY)) {
+    if (ImGui::BeginTable("##snd", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY)) {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 70 * S_);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 80 * S_);
         ImGui::TableSetupColumn("Nom", ImGuiTableColumnFlags_WidthStretch, 3);
         ImGui::TableSetupColumn("Volume", ImGuiTableColumnFlags_WidthStretch, 2);
         ImGui::TableSetupColumn("Raccourci", ImGuiTableColumnFlags_WidthStretch, 2);
@@ -538,12 +647,17 @@ static void TabSounds() {
             int stt = sd->state.load();
             ImGui::BeginDisabled(stt == 2);
             if (ColoredButton(stt == 0 ? "..." : "Jouer", C_ACCENT, ImVec2(-1, 0))) PlaySound_(s.path, s.volDb);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Dans la vocale (et ton casque si l'option est cochée)");
+            ImGui::TableNextColumn();
+            if (ImGui::Button("Écouter", ImVec2(-1, 0))) PlaySound_(s.path, s.volDb, true);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aperçu dans ton casque seulement : personne ne l'entend dans la vocale");
             ImGui::EndDisabled();
             ImGui::TableNextColumn();
             char nb[128]; snprintf(nb, sizeof nb, "%s", s.name.c_str());
             ImGui::SetNextItemWidth(-1);
             if (ImGui::InputText("##n", nb, sizeof nb)) s.name = nb;
-            if (stt == 2 && ImGui::IsItemHovered()) ImGui::SetTooltip("Fichier illisible : %s", s.path.c_str());
+            if (stt == 2 && ImGui::IsItemHovered()) ImGui::SetTooltip("%s : %s", sd->err.c_str(), s.path.c_str());
+            else if (stt == 1 && sd->truncated && ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nPlus de 3 min : seules les 3 premières minutes sont jouées.", s.path.c_str());
             else if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", s.path.c_str());
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-1);
@@ -622,6 +736,7 @@ static void TabKeys() {
     row("Arrêter tous les sons", "k6", g_edit.hkStop, "");
     ImGui::Dummy(ImVec2(0, 6 * S_));
     ImGui::TextColored(C_MUTED, "Chaque voix (onglet Voix) et chaque son (onglet Soundboard) peut aussi avoir son propre raccourci.\n"
+                                "Combinaisons possibles : maintiens Ctrl, Maj ou Alt puis appuie sur la touche (ex. Ctrl + G).\n"
                                 "Évite les touches que tu utilises en jeu. Si le jeu tourne en administrateur, lance Camra Voice en administrateur aussi.");
 }
 
@@ -740,7 +855,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         return 0;
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    MfInit();             // soundboard (absent sur Windows N sans Media Feature Pack : l'app marche quand même)
+    StartDeviceWatch();   // suit les changements de micro / sortie par défaut
 
     if (!LoadConfig(g_edit)) ResetPresets(g_edit);
     g_voiceOn = g_edit.voiceOn; g_hear = g_edit.hearMyself; g_preset = g_edit.preset;
@@ -790,6 +906,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         g_edit.voiceOn = g_voiceOn.load(); g_edit.hearMyself = g_hear.load(); g_edit.preset = g_preset.load();
         g_edit.micMuted = g_mute.load(); g_edit.musicOn = g_musicOn.load();
         if (!(g_edit == published)) {
+            if (!(g_edit.sounds == published.sounds)) PruneSounds(g_edit.sounds);   // libère la mémoire des sons retirés
             published = g_edit; PublishCfg(published);
             dirty = true; lastChange = GetTickCount64();
         }
@@ -824,7 +941,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     tMic.join(); tMusic.join(); tMix.join(); tKeys.join();
     ImGui_ImplDX11_Shutdown(); ImGui_ImplWin32_Shutdown(); ImGui::DestroyContext();
     CleanupDevice();
-    MFShutdown();
+    StopDeviceWatch();
+    MfShutdown();         // attend d'abord la fin des décodages de sons en cours
     if (mtx) CloseHandle(mtx);
     return 0;
 }

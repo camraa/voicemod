@@ -1,0 +1,38 @@
+name: build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # Compilation Windows (MinGW-w64) depuis Linux + tests des effets audio + installateur
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: sudo apt-get update -q && sudo apt-get install -y -q g++-mingw-w64-x86-64-posix nsis
+      - name: Compilation, tests des effets, installateur
+        run: ./build.sh all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: camra-voice
+          path: |
+            out/Camra Voice.exe
+            out/Camra Voice Setup.exe
+            out/mixer_test.exe
+  # Tests du mélangeur sur un vrai Windows (micro, musique, BLAST, soundboard, raccourcis, sauvegarde)
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: camra-voice
+      - name: Tests du mélangeur
+        shell: pwsh
+        run: |
+          $p = Start-Process .\mixer_test.exe -NoNewWindow -PassThru -RedirectStandardOutput out.txt
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "tests bloqués" }
+          Get-Content out.txt -Encoding UTF8
+          if ($p.ExitCode -ne 0) { throw "$($p.ExitCode) échec(s)" }

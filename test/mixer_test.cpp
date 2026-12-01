@@ -21,7 +21,7 @@ static void WriteWav(const char* path, float hz, float secs) {
 }
 int main() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    const bool mf = MfInit();
     VConfig c; ResetPresets(c); Mixer mx;
     // 1) voix normale = micro intact
     g_preset = 0; g_voiceOn = true; c.presets[0].fx.gate = 0;
@@ -61,22 +61,82 @@ int main() {
     // 9) soundboard (décodage Media Foundation)
     WriteWav("test_son.wav", 660, 1.0f);
     char full[MAX_PATH]; GetFullPathNameA("test_son.wav", MAX_PATH, full, nullptr);
-    PlaySound_(full, 0);
-    auto sd = GetSound(full);
-    for (int k = 0; k < 300 && sd->state.load() == 0; k++) Sleep(10);
-    printf("   décodage : état %d, %zu échantillons (attendu ~96000)\n", sd->state.load(), sd->pcm.size());
-    check("son décodé et rééchantillonné en 48 kHz stéréo", sd->state.load() == 1 && sd->pcm.size() > 90000 && sd->pcm.size() < 100000);
-    o = Run(mx, c, &mon);
-    check("son joué dans la vocale et dans le casque", Rms(o) > 0.2f && Rms(mon) > 0.2f);
-    StopSounds(); o = Run(mx, c);
-    check("« tout arrêter » coupe les sons", Rms(o) < 1e-6f);
+    if (!mf) printf("[SKIP] Media Foundation absent sur cette machine : tests de la soundboard ignorés\n");
+    else {
+        PlaySound_(full, 0);
+        auto sd = GetSound(full);
+        for (int k = 0; k < 300 && sd->state.load() == 0; k++) Sleep(10);
+        printf("   décodage : état %d, %zu échantillons (attendu ~96000)\n", sd->state.load(), sd->pcm.size());
+        check("son décodé et rééchantillonné en 48 kHz stéréo", sd->state.load() == 1 && sd->pcm.size() > 90000 && sd->pcm.size() < 100000);
+        o = Run(mx, c, &mon);
+        check("son joué dans la vocale et dans le casque", Rms(o) > 0.2f && Rms(mon) > 0.2f);
+        StopSounds(); o = Run(mx, c);
+        check("« tout arrêter » coupe les sons", Rms(o) < 1e-6f);
+        // aperçu (« Écouter ») : casque seulement, rien dans la vocale, même si « entendre les sons » est coupé
+        c.soundsMonitor = false;
+        PlaySound_(full, 0, true); o = Run(mx, c, &mon);
+        check("aperçu : dans le casque, rien dans la vocale", Rms(o) < 1e-6f && Rms(mon) > 0.2f);
+        StopSounds(); Run(mx, c, &mon); c.soundsMonitor = true;
+        // un son retiré de la liste est libéré de la mémoire ; un son gardé reste
+        std::vector<Sound> keep = { { "x", full, 0, 0 } };
+        PruneSounds(keep);
+        check("son encore dans la liste : gardé en mémoire", CachedSoundCount() == 1);
+        PruneSounds(std::vector<Sound>{});
+        check("son retiré de la liste : mémoire libérée", CachedSoundCount() == 0);
+    }
+    { std::string missing = std::string(full) + ".absent";
+      auto sd = GetSound(missing); for (int k = 0; k < 300 && sd->state.load() == 0; k++) Sleep(10);
+      check("fichier introuvable : erreur affichée (pas de blocage)", sd->state.load() == 2 && !sd->err.empty()); }
+    PruneSounds(std::vector<Sound>{});
+    // 9 bis) raccourcis : touche seule, combinaison, la combinaison la plus précise gagne
+    {
+        VConfig k = c; k.presets[3].hotkey = 'G'; k.presets[4].hotkey = 'G' | HK_CTRL; k.hkBlast = 'B' | HK_SHIFT;
+        bool prev[256] = {}, cur[256] = {};
+        cur['G'] = true; HotkeyStep(cur, prev, k);
+        check("raccourci G : voix 3", g_preset.load() == 3);
+        cur['G'] = false; HotkeyStep(cur, prev, k);
+        cur[VK_LCONTROL] = true; HotkeyStep(cur, prev, k); memcpy(prev, cur, sizeof prev);
+        cur['G'] = true; HotkeyStep(cur, prev, k);
+        check("raccourci Ctrl + G : voix 4 (et pas la voix 3 de G seul)", g_preset.load() == 4);
+        memset(cur, 0, sizeof cur); memset(prev, 0, sizeof prev);
+        cur[VK_LSHIFT] = true; cur['G'] = true; HotkeyStep(cur, prev, k);
+        check("G avec Maj enfoncé (course en jeu) : marche quand même", g_preset.load() == 3);
+        memset(cur, 0, sizeof cur); memset(prev, 0, sizeof prev);
+        cur['B'] = true; HotkeyStep(cur, prev, k);
+        check("BLAST Maj + B : B seul ne déclenche rien", !g_blast.load());
+        cur[VK_RSHIFT] = true; HotkeyStep(cur, prev, k);
+        check("BLAST Maj + B : actif tant que c'est maintenu", g_blast.load());
+        memset(cur, 0, sizeof cur); HotkeyStep(cur, prev, k);
+        check("BLAST relâché : arrêté", !g_blast.load());
+        check("clic gauche seul refusé comme raccourci", CleanHk(VK_LBUTTON) == 0 && CleanHk(VK_LBUTTON | HK_CTRL) == (VK_LBUTTON | HK_CTRL));
+        g_preset = 0;
+    }
+    // 9 ter) export / import des voix
+    {
+        wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
+        std::wstring vf = std::wstring(tmp) + L"camra_voix_test.cfvoix";
+        VConfig src; ResetPresets(src);
+        src.presets[1].hotkey = 'G'; src.presets[1].fx.pitch = -6.5f; src.presets[1].fx.echoMs = 123;
+        Preset mine; mine.name = "Ma voix spéciale"; mine.fx.robotHz = 77; mine.hotkey = VK_F6; src.presets.push_back(mine);
+        check("export des voix : fichier écrit", SavePresetsFile(vf, src.presets));
+        VConfig dst; ResetPresets(dst);
+        size_t before = dst.presets.size();
+        int n = ImportPresetsFile(dst, vf);
+        bool namesOk = dst.presets.size() == before + src.presets.size() && dst.presets[before + 1].name == "Grave (2)" && dst.presets.back().name == "Ma voix spéciale";
+        bool fxOk = dst.presets[before + 1].fx == src.presets[1].fx && dst.presets.back().fx == mine.fx;
+        bool noHk = std::all_of(dst.presets.begin() + before, dst.presets.end(), [](const Preset& p) { return p.hotkey == 0; });
+        check("import des voix : ajoutées, réglages identiques", n == (int)src.presets.size() && namesOk && fxOk);
+        check("import des voix : noms en double renommés, raccourcis retirés", namesOk && noHk);
+        check("import des voix : fichier introuvable refusé", ImportPresetsFile(dst, vf + L".absent") == -1);
+        DeleteFileW(vf.c_str());
+    }
     // 10) sauvegarde
-    VConfig s = c; s.presets[2].hotkey = 'G'; s.presets[2].fx.pitch = -7.5f; s.musicExe = "chrome.exe"; s.hkBlast = VK_XBUTTON2;
+    VConfig s = c; s.presets[2].hotkey = 'G' | HK_CTRL | HK_ALT; s.presets[2].fx.pitch = -7.5f; s.musicExe = "chrome.exe"; s.hkBlast = VK_XBUTTON2;
     s.sounds.push_back({ "Sirène", full, -3, VK_F5 }); s.monId = "none";
     SaveConfig(s); VConfig r; LoadConfig(r);
     r.musicOn = s.musicOn; r.micMuted = s.micMuted;
     check("sauvegarde puis rechargement identiques", r == s);
     printf("\n%s (%d échec(s))\n", fails ? "ÉCHEC" : "TOUT EST OK", fails);
-    MFShutdown();
+    g_quit = true; MfShutdown();
     return fails;
 }

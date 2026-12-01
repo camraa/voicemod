@@ -30,6 +30,18 @@ int main() {
         char b[96]; snprintf(b, sizeof b, "Hauteur %+.0f demi-tons : %.0f Hz mesurés (attendu %.0f Hz)", st, got, want);
         check(b, fabsf(got - want) / want < 0.04f);
     }
+    // Activer / couper la hauteur en direct : pas de clic (saut entre deux échantillons comme un sinus normal)
+    for (int dir = 0; dir < 2; dir++) {
+        FxChain c; FxParams p; p.gate = 0; float prev = 0, jump = 0;
+        for (int i = 0; i < 48000; i++) {
+            p.pitch = ((i < 24000) == (dir == 0)) ? 5.f : 0.f;
+            float y = c.run(0.5f * sinf(2 * PI_F * 220 * i / FS), p);
+            if (i > 23900 && i < 27000) jump = std::max(jump, fabsf(y - prev));
+            prev = y;
+        }
+        char b[96]; snprintf(b, sizeof b, "Hauteur %s : pas de clic (saut max %.3f)", dir ? "activée en direct" : "coupée en direct", jump);
+        check(b, jump < 0.03f);
+    }
     { FxParams p; p.gate = 1; p.gateDb = -40; auto q = RunSine(p, 220, 0.001f); auto l = RunSine(p, 220, 0.3f);
       check("Suppression du bruit : souffle faible coupé, voix gardée", Rms(q, 24000, 48000) < 0.0001f && Rms(l, 24000, 48000) > 0.15f); }
     { FxParams p; p.gate = 0; p.echoMs = 250; p.echoFb = 0; p.echoMix = 0.5f; FxChain c; std::vector<float> v;
