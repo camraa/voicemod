@@ -507,6 +507,9 @@ static void TabVoice() {
     slider("Bitcrusher", &f.crushBits, 0, 16, f.crushBits < 1 ? "off" : "%.0f bits", "Son numérique dégradé. 0 = désactivé");
     slider("Dégradation", &f.crushDown, 1, 20, "x%.0f", "Baisse la qualité (sous-échantillonnage)");
     bool gate = f.gate > 0.5f;
+    bool dn = f.denoise > 0.5f;
+    if (mac::Switch("Réduction de bruit IA (ventilo, clavier, souffle)", &dn)) f.denoise = dn ? 1.f : 0.f;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("RNNoise : enlève les bruits de fond en gardant ta voix. 10 ms de retard en plus.");
     if (mac::Switch("Supprimer le bruit de fond", &gate)) f.gate = gate ? 1.f : 0.f;
     ImGui::BeginDisabled(!gate); slider("Seuil", &f.gateDb, -80, -20, "%.0f dB", "Plus haut = coupe plus de bruit (et les chuchotements)"); ImGui::EndDisabled();
     ImGui::EndChild();

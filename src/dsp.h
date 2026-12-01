@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 #include <algorithm>
+#include "rnnoise.h"
 
 static const float FS = 48000.0f;
 static const float PI_F = 3.14159265358979f;
@@ -13,6 +14,7 @@ static inline float Clamp1(float x) { return x > 1.f ? 1.f : (x < -1.f ? -1.f : 
 
 // Liste des paramètres d'un effet (tous en float, pour la sauvegarde générique)
 #define FX_FIELDS(X)       \
+    X(denoise, 0)          \
     X(gate, 1)             \
     X(gateDb, -50)         \
     X(pitch, 0)            \
@@ -123,6 +125,30 @@ struct PitchShifter {
     }
 };
 
+// Réduction de bruit par réseau de neurones : RNNoise (Xiph.Org / Mozilla, licence BSD), version figée.
+// Trames de 10 ms (480 échantillons à 48 kHz) : 10 ms de retard. Ventilateur, souffle, grondement, clavier...
+struct NoiseSuppressor {
+    static const int N = 480;
+    DenoiseState* st = nullptr;
+    float in[N] = {}, out[N] = {};
+    int pos = 0;
+    NoiseSuppressor() = default;
+    NoiseSuppressor(const NoiseSuppressor&) = delete;
+    NoiseSuppressor& operator=(const NoiseSuppressor&) = delete;
+    ~NoiseSuppressor() { if (st) rnnoise_destroy(st); }
+    void reset() {
+        if (st) rnnoise_destroy(st);
+        st = rnnoise_create(nullptr);
+        memset(in, 0, sizeof in); memset(out, 0, sizeof out); pos = 0;
+    }
+    float run(float x) {
+        in[pos] = x * 32768.f;                   // RNNoise travaille à l'échelle 16 bits
+        float y = out[pos] * (1.f / 32768.f);
+        if (++pos == N) { pos = 0; if (st) rnnoise_process_frame(st, out, in); }
+        return y;
+    }
+};
+
 struct Comb {
     std::vector<float> b; size_t i = 0; float store = 0;
     float run(float x, float fb, float damp) {
@@ -147,6 +173,8 @@ struct Allpass {
 struct FxChain {
     // porte de bruit
     float env = 0, gateGain = 0;
+    NoiseSuppressor denoise;
+    bool denoiseRun = false; int denoiseWarm = 0; float denoiseMix = 0;
     PitchShifter pitch;
     bool pitchRun = false; int pitchWarm = 0; float pitchMix = 0, pitchRatio = 1;
     double ringPhase = 0;
@@ -162,6 +190,16 @@ struct FxChain {
     }
 
     float run(float x, const FxParams& p) {
+        // 0. réduction de bruit (RNNoise), avec fondu à l'activation / la coupure comme la hauteur
+        const bool dOn = p.denoise > 0.5f;
+        if (dOn && !denoiseRun) { denoise.reset(); denoiseRun = true; denoiseWarm = NoiseSuppressor::N; }
+        if (denoiseRun) {
+            float wet = denoise.run(x);
+            if (denoiseWarm > 0) denoiseWarm--;
+            else denoiseMix = dOn ? std::min(1.f, denoiseMix + 1.f / 960) : std::max(0.f, denoiseMix - 1.f / 960);
+            x += (wet - x) * denoiseMix;
+            if (!dOn && denoiseMix <= 0) { denoiseRun = false; denoiseWarm = 0; }
+        }
         // 1. porte de bruit
         if (p.gate > 0.5f) {
             float a = fabsf(x);

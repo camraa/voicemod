@@ -1,5 +1,6 @@
 #include "../src/dsp.h"
 #include <cstdio>
+#include <random>
 static int fails = 0;
 static void check(const char* w, bool ok) { printf("%s %s\n", ok ? "[OK]  " : "[FAIL]", w); if (!ok) fails++; }
 // fréquence dominante par passages à zéro
@@ -52,9 +53,50 @@ int main() {
       check("Saturation à fond : une voix faible devient pleine puissance (sans dépasser)", Rms(v, 4800, 48000) > 0.8f && pk <= 1.0001f); }
     { FxParams p; p.gate = 0; p.lpHz = 1000; auto lo = RunSine(p, 200, 0.5f), hi = RunSine(p, 6000, 0.5f);
       check("Coupe-aigus : 6 kHz atténué, 200 Hz gardé", Rms(hi, 4800, 48000) < 0.05f && Rms(lo, 4800, 48000) > 0.3f); }
+    // Réduction de bruit IA (RNNoise) : bruit de ventilateur (rose) + voix synthétique qui parle 1 s sur 2
+    {
+        FxParams p; p.gate = 0; p.denoise = 1;
+        FxChain c; std::mt19937 rng(1); std::normal_distribution<float> nd(0, 1);
+        float p0 = 0, p1 = 0;
+        double nIn = 0, nOut = 0, vIn = 0, vOut = 0;
+        const int delay = 480;                                   // retard de RNNoise (10 ms)
+        std::vector<float> in, flag;
+        for (int k = 0; k < 48000 * 8; k++) {
+            float t = k / 48000.f, v = 0;
+            bool talk = fmodf(t, 1.0f) < 0.5f;
+            if (talk) for (int h = 1; h < 30; h++) v += sinf(2 * PI_F * (120 + 30 * sinf(t * 3)) * h * t) / h;
+            float w = nd(rng); p0 = 0.99f * p0 + 0.1f * w; p1 = 0.9f * p1 + 0.3f * w;
+            float x = 0.05f * v + 0.02f * (p0 + p1);
+            in.push_back(x); flag.push_back(talk ? 1.f : 0.f);
+            float y = c.run(x, p);
+            if (k >= 48000 + delay) {                            // après 1 s d'adaptation
+                int j = k - delay;
+                bool edge = fmodf(j / 48000.f, 0.5f) < 0.05f;    // on ignore les transitions voix / silence
+                if (edge) continue;
+                if (flag[j] > 0) { vIn += in[j] * in[j]; vOut += y * y; } else { nIn += in[j] * in[j]; nOut += y * y; }
+            }
+        }
+        double nDb = 10 * log10(nOut / nIn), vDb = 10 * log10(vOut / vIn);
+        char b[120]; snprintf(b, sizeof b, "Réduction de bruit : ventilateur seul %.1f dB (attendu < -8)", nDb);
+        check(b, nDb < -8);
+        snprintf(b, sizeof b, "Réduction de bruit : voix gardée %.1f dB (attendu > -6)", vDb);
+        check(b, vDb > -6);
+    }
+    for (int dir = 0; dir < 2; dir++) {                          // activer / couper en direct : pas de clic
+        FxChain c; FxParams p; p.gate = 0; float prev = 0, jump = 0;
+        for (int i = 0; i < 48000; i++) {
+            p.denoise = ((i < 24000) == (dir == 0)) ? 1.f : 0.f;
+            float y = c.run(0.3f * sinf(2 * PI_F * 220 * i / FS), p);
+            if (i > 23900 && i < 27000) jump = std::max(jump, fabsf(y - prev));
+            prev = y;
+        }
+        char b[96]; snprintf(b, sizeof b, "Réduction de bruit %s : pas de clic (saut max %.3f)", dir ? "activée en direct" : "coupée en direct", jump);
+        check(b, jump < 0.05f);
+    }
+
     // Toutes les voix : stables, pas de NaN, pas d'explosion
     for (auto& d : DefaultPresets()) {
-        FxChain c; bool ok = true; float pk = 0; FxParams p = d.fx; p.gate = 0;
+        FxChain c; bool ok = true; float pk = 0; FxParams p = d.fx; p.gate = 0; p.denoise = 1;   // avec la réduction de bruit
         for (int i = 0; i < 48000 * 3; i++) {
             float x = 0.4f * sinf(2 * PI_F * 180 * i / FS) + 0.2f * sinf(2 * PI_F * 1300 * i / FS);
             float y = c.run(x, p);
