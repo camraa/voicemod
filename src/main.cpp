@@ -12,7 +12,8 @@
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
-#include "macui.h"
+#include "macui.h"          // third_party/camra-ui (code commun)
+#include "camra_update.h"   // prévient des nouvelles versions
 
 static VConfig g_edit;
 
@@ -787,7 +788,14 @@ static void DrawUI() {
     }
     // bas de la barre latérale : vumètres + état
     float mw = ImGui::GetContentRegionAvail().x;
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 150 * S_);
+    bool update = camra::Updates().Available();
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - (update ? 192 : 150) * S_);
+    if (update) {   // nouvelle version publiée dans les Releases : bouton vers la page de téléchargement
+        std::string label = "Version " + camra::Updates().Latest() + " dispo";
+        if (mac::Pill(label.c_str(), C_ACCENT, ImVec2(mw, 30 * S_))) camra::Updates().OpenPage();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ouvrir la page de téléchargement (tu as la %s)", camra::Updates().Current().c_str());
+        ImGui::Dummy(ImVec2(0, 4 * S_));
+    }
     Meter("Mon micro", g_dispMic, mw);
     Meter("Envoyé au jeu", g_dispOut, mw);
     ImGui::Dummy(ImVec2(0, 2 * S_));
@@ -886,6 +894,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     TrayAdd();
     if (!silent || !g_trayAdded) { ShowWindow(g_hwnd, SW_SHOWDEFAULT); UpdateWindow(g_hwnd); }
+    camra::Updates().Start("camraa/voicemod");   // nouvelle version ? (après 15 s, puis toutes les 6 h)
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -940,6 +949,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     g_edit.voiceOn = g_voiceOn.load(); g_edit.hearMyself = g_hear.load(); g_edit.preset = g_preset.load();
     SaveConfig(g_edit);
     TrayRemove();
+    camra::Updates().Stop();
     g_quit = true;
     tMic.join(); tMusic.join(); tMix.join(); tKeys.join();
     ImGui_ImplDX11_Shutdown(); ImGui_ImplWin32_Shutdown(); ImGui::DestroyContext();
