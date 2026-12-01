@@ -31,6 +31,7 @@ static const GUID MY_IID_IAudioCaptureClient  = { 0xC8ADBD64, 0xE71E, 0x48A0, { 
 static const GUID MY_IID_IAudioRenderClient   = { 0xF294ACFC, 0x3146, 0x4483, { 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2 } };
 static const GUID MY_IID_ActivateHandler      = { 0x41D949AB, 0x9862, 0x444A, { 0x80, 0xF6, 0xC2, 0x61, 0x33, 0x4D, 0xA5, 0xEB } };
 static const GUID MY_IID_IAgileObject         = { 0x94EA2B94, 0xE9CC, 0x49E0, { 0xC0, 0xFF, 0xEE, 0x64, 0xCA, 0x8F, 0x5B, 0x90 } };
+static const GUID MY_IID_IMMNotificationClient = { 0x7991EEC9, 0x7E89, 0x4D85, { 0x83, 0x90, 0x6C, 0x70, 0x3C, 0xEC, 0x60, 0xC0 } };
 static const GUID MY_MF_ENABLE_AUDIO_PROCESSING = { 0xFB394F3D, 0xCCF1, 0x42EE, { 0xBB, 0xB3, 0xF9, 0xB8, 0x45, 0xD5, 0x68, 0x1D } };
 static const PROPERTYKEY MY_PKEY_FriendlyName = { { 0xA45C254E, 0xDF1C, 0x4EFD, { 0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0 } }, 14 };
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
@@ -47,11 +48,29 @@ static const PROPERTYKEY MY_PKEY_FriendlyName = { { 0xA45C254E, 0xDF1C, 0x4EFD, 
 enum MY_ACT_TYPE { MY_ACT_DEFAULT = 0, MY_ACT_PROCESS_LOOPBACK = 1 };
 enum MY_LOOPBACK_MODE { MY_INCLUDE_TREE = 0, MY_EXCLUDE_TREE = 1 };
 struct MY_ACTIVATION_PARAMS { MY_ACT_TYPE type; DWORD targetPid; MY_LOOPBACK_MODE mode; };
+// GetProcAddress typé (passe par void* : pas d'avertissement de conversion de type de fonction)
+template <class F> static F Proc(HMODULE m, const char* name) {
+    return m ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(m, name))) : nullptr;
+}
 typedef HRESULT(WINAPI* PFN_ActivateAsync)(LPCWSTR, REFIID, PROPVARIANT*, IActivateAudioInterfaceCompletionHandler*, IActivateAudioInterfaceAsyncOperation**);
 
 // ---------------------------------------------------------------------------
 //  Configuration
 // ---------------------------------------------------------------------------
+// Raccourci = code de touche (0..255) + modificateurs éventuels (Ctrl / Maj / Alt)
+enum { HK_VK = 0xFF, HK_CTRL = 0x100, HK_SHIFT = 0x200, HK_ALT = 0x400, HK_MODS = HK_CTRL | HK_SHIFT | HK_ALT };
+static int HkModCount(int hk) { return !!(hk & HK_CTRL) + !!(hk & HK_SHIFT) + !!(hk & HK_ALT); }
+static bool IsModVk(int vk) { return vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU; }
+static int HkModsHeld(const bool* cur) {
+    return (cur[VK_LCONTROL] || cur[VK_RCONTROL] ? HK_CTRL : 0) | (cur[VK_LSHIFT] || cur[VK_RSHIFT] ? HK_SHIFT : 0) | (cur[VK_LMENU] || cur[VK_RMENU] ? HK_ALT : 0);
+}
+// Valeur lue dans le fichier de réglages : bits inconnus retirés ; le clic gauche seul est refusé (il se déclencherait sans arrêt)
+static int CleanHk(int hk) {
+    hk &= HK_VK | HK_MODS;
+    if (!(hk & HK_VK) || ((hk & HK_VK) == VK_LBUTTON && !(hk & HK_MODS))) return 0;
+    return hk;
+}
+
 struct Preset {
     std::string name;
     FxParams fx;
@@ -220,6 +239,39 @@ static IMMDevice* FindDevice(EDataFlow flow, const std::string& id, int autoRule
     return d;
 }
 
+// Surveillance des périphériques (micro / sortie par défaut changés, branchés, débranchés)
+static std::atomic<int> g_devVer{ 0 };
+struct DevWatch final : public IMMNotificationClient {
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** p) override {
+        if (riid == IID_IUnknown || riid == MY_IID_IMMNotificationClient) { *p = this; return S_OK; }
+        *p = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }   // objet statique
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { g_devVer++; return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { g_devVer++; return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { g_devVer++; return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) override { g_devVer++; return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+};
+static DevWatch g_devWatch;
+static IMMDeviceEnumerator* g_devWatchEnum = nullptr;
+static void StartDeviceWatch() {
+    g_devWatchEnum = Enumerator();
+    if (g_devWatchEnum && FAILED(g_devWatchEnum->RegisterEndpointNotificationCallback(&g_devWatch))) { g_devWatchEnum->Release(); g_devWatchEnum = nullptr; }
+}
+static void StopDeviceWatch() {
+    if (!g_devWatchEnum) return;
+    g_devWatchEnum->UnregisterEndpointNotificationCallback(&g_devWatch);
+    g_devWatchEnum->Release(); g_devWatchEnum = nullptr;
+}
+// Id du périphérique que la règle automatique choisirait maintenant
+static std::string AutoDeviceId(EDataFlow flow, int autoRule) {
+    std::string id;
+    if (IMMDevice* d = FindDevice(flow, "", autoRule, nullptr)) { id = DevId(d); d->Release(); }
+    return id;
+}
+
 static WAVEFORMATEX FloatFmt() {
     WAVEFORMATEX f{};
     f.wFormatTag = WAVE_FORMAT_IEEE_FLOAT; f.nChannels = 2; f.nSamplesPerSec = 48000;
@@ -247,15 +299,24 @@ static void MicThread() {
         if (SUCCEEDED(hr)) hr = ac->Start();
         if (FAILED(hr)) {
             SetStatus(g_stMic, dev ? "Impossible d'ouvrir le micro « " + name + " »" : "Aucun micro trouvé");
-            if (cc) cc->Release(); if (ac) ac->Release(); if (dev) dev->Release();
+            if (cc) cc->Release();
+            if (ac) ac->Release();
+            if (dev) dev->Release();
             for (int i = 0; i < 20 && !g_quit; i++) Sleep(100);
             continue;
         }
         SetStatus(g_stMic, IsCableOut(name) ? "Attention : le micro choisi est le câble virtuel (« " + name + " »)" : "Micro : " + name);
-        int ver = g_cfgVer.load();
+        int ver = g_cfgVer.load(), dv = g_devVer.load();
+        const std::string curId = DevId(dev);
         while (!g_quit) {
             WaitForSingleObject(ev, 100);
             if (g_cfgVer.load() != ver) { ver = g_cfgVer.load(); if (GetCfg()->micId != want) break; }
+            // Mode automatique : suit le micro par défaut de Windows quand il change
+            if (want.empty() && g_devVer.load() != dv) {
+                dv = g_devVer.load();
+                std::string nid = AutoDeviceId(eCapture, 1);
+                if (!nid.empty() && nid != curId) break;
+            }
             UINT32 pk = 0; bool err = false;
             while (true) {
                 if (FAILED(cc->GetNextPacketSize(&pk))) { err = true; break; }
@@ -284,7 +345,7 @@ static void MicThread() {
 // ---------------------------------------------------------------------------
 //  Thread musique : capture le son d'un seul programme (Spotify...)
 // ---------------------------------------------------------------------------
-struct ActHandler : public IActivateAudioInterfaceCompletionHandler {
+struct ActHandler final : public IActivateAudioInterfaceCompletionHandler {
     LONG ref = 1; HANDLE done;
     ActHandler() { done = CreateEventW(nullptr, TRUE, FALSE, nullptr); }
     ~ActHandler() { CloseHandle(done); }
@@ -315,7 +376,7 @@ static DWORD FindRootPid(const std::string& exe) {
 }
 
 static IAudioClient* ActivateProcessLoopback(DWORD pid, HRESULT* hrOut) {
-    static PFN_ActivateAsync fn = (PFN_ActivateAsync)GetProcAddress(LoadLibraryW(L"Mmdevapi.dll"), "ActivateAudioInterfaceAsync");
+    static PFN_ActivateAsync fn = Proc<PFN_ActivateAsync>(LoadLibraryW(L"Mmdevapi.dll"), "ActivateAudioInterfaceAsync");
     if (!fn) { *hrOut = E_NOTIMPL; return nullptr; }
     MY_ACTIVATION_PARAMS p{ MY_ACT_PROCESS_LOOPBACK, pid, MY_INCLUDE_TREE };
     PROPVARIANT pv; PropVariantInit(&pv);
@@ -338,7 +399,6 @@ static IAudioClient* ActivateProcessLoopback(DWORD pid, HRESULT* hrOut) {
     return ac;
 }
 
-static std::string g_musicLabel; // « Spotify » (pour les messages), écrit par l'UI
 static void MusicThread() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -361,7 +421,8 @@ static void MusicThread() {
         if (!ac || FAILED(hr)) {
             char b[160]; snprintf(b, sizeof b, "Capture de %s impossible (erreur 0x%08lX). Il faut Windows 11 ou Windows 10 version 2004+.", exe.c_str(), (unsigned long)hr);
             SetStatus(g_stMusic, b);
-            if (cc) cc->Release(); if (ac) ac->Release();
+            if (cc) cc->Release();
+            if (ac) ac->Release();
             for (int i = 0; i < 30 && !g_quit; i++) Sleep(100);
             continue;
         }
@@ -397,20 +458,53 @@ static void MusicThread() {
 // ---------------------------------------------------------------------------
 //  Soundboard : décodage (Media Foundation : mp3, wav, m4a, ogg...) + lecture
 // ---------------------------------------------------------------------------
-struct SoundData { std::vector<float> pcm; std::atomic<int> state{ 0 }; std::string err; }; // 0 = en cours, 1 = prêt, 2 = erreur
+// Media Foundation est chargé à la demande : sur Windows N sans « Media Feature Pack »,
+// l'app démarre quand même (seule la soundboard est indisponible).
+static struct {
+    bool ok = false;
+    HRESULT(WINAPI* Startup)(ULONG, DWORD) = nullptr;
+    HRESULT(WINAPI* Shutdown)() = nullptr;
+    HRESULT(WINAPI* CreateAttributes)(IMFAttributes**, UINT32) = nullptr;
+    HRESULT(WINAPI* CreateMediaType)(IMFMediaType**) = nullptr;
+    HRESULT(WINAPI* CreateSourceReaderFromURL)(LPCWSTR, IMFAttributes*, IMFSourceReader**) = nullptr;
+} g_mf;
+static bool MfInit() {
+    HMODULE plat = LoadLibraryW(L"mfplat.dll"), rw = LoadLibraryW(L"mfreadwrite.dll");
+    g_mf.Startup = Proc<decltype(g_mf.Startup)>(plat, "MFStartup");
+    g_mf.Shutdown = Proc<decltype(g_mf.Shutdown)>(plat, "MFShutdown");
+    g_mf.CreateAttributes = Proc<decltype(g_mf.CreateAttributes)>(plat, "MFCreateAttributes");
+    g_mf.CreateMediaType = Proc<decltype(g_mf.CreateMediaType)>(plat, "MFCreateMediaType");
+    g_mf.CreateSourceReaderFromURL = Proc<decltype(g_mf.CreateSourceReaderFromURL)>(rw, "MFCreateSourceReaderFromURL");
+    g_mf.ok = g_mf.Startup && g_mf.Shutdown && g_mf.CreateAttributes && g_mf.CreateMediaType && g_mf.CreateSourceReaderFromURL &&
+              SUCCEEDED(g_mf.Startup(MF_VERSION, MFSTARTUP_LITE));
+    return g_mf.ok;
+}
+
+// Un son en mémoire : stéréo 48 kHz en 16 bits (2x moins de mémoire qu'en float), 3 min max (~35 Mo)
+static const double SOUND_MAX_SEC = 180;
+struct SoundData {
+    std::vector<int16_t> pcm;
+    std::atomic<int> state{ 0 };   // 0 = en cours, 1 = prêt, 2 = erreur
+    bool truncated = false;        // fichier plus long que 3 min : coupé
+    std::string err;
+};
 static std::mutex g_sdMx;
 static std::map<std::string, std::shared_ptr<SoundData>> g_sd;
+static std::atomic<int> g_decoding{ 0 };   // décodages en cours (attendus avant MFShutdown)
 
 static void DecodeInto(std::shared_ptr<SoundData> sd, std::string path) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::vector<float> raw;
+    UINT32 srcRate = 48000, srcCh = 2;
+    HRESULT hr = g_mf.ok ? S_OK : E_NOTIMPL;
     IMFAttributes* attr = nullptr; IMFSourceReader* rd = nullptr; IMFMediaType* mt = nullptr;
-    HRESULT hr = MFCreateAttributes(&attr, 1);
+    if (SUCCEEDED(hr)) hr = g_mf.CreateAttributes(&attr, 1);
     if (SUCCEEDED(hr)) attr->SetUINT32(MY_MF_ENABLE_AUDIO_PROCESSING, TRUE);
-    if (SUCCEEDED(hr)) hr = MFCreateSourceReaderFromURL(U2W(path).c_str(), attr, &rd);
+    if (SUCCEEDED(hr)) hr = g_mf.CreateSourceReaderFromURL(U2W(path).c_str(), attr, &rd);
     if (SUCCEEDED(hr)) {
         rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
         rd->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
-        hr = MFCreateMediaType(&mt);
+        hr = g_mf.CreateMediaType(&mt);
     }
     if (SUCCEEDED(hr)) {
         mt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
@@ -429,7 +523,6 @@ static void DecodeInto(std::shared_ptr<SoundData> sd, std::string path) {
             hr = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, mt);
         }
     }
-    UINT32 srcRate = 48000, srcCh = 2;
     if (SUCCEEDED(hr)) {
         IMFMediaType* cur = nullptr;
         if (SUCCEEDED(rd->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, &cur))) {
@@ -440,8 +533,8 @@ static void DecodeInto(std::shared_ptr<SoundData> sd, std::string path) {
         if (!srcRate) srcRate = 48000;
         if (!srcCh) srcCh = 2;
     }
-    const size_t maxSamples = 48000 * 2 * 600; // 10 min max
-    while (SUCCEEDED(hr)) {
+    const size_t maxRaw = (size_t)(SOUND_MAX_SEC * srcRate) * srcCh;
+    while (SUCCEEDED(hr) && !g_quit) {
         DWORD fl = 0; IMFSample* s = nullptr;
         hr = rd->ReadSample((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &fl, nullptr, &s);
         if (FAILED(hr) || (fl & MF_SOURCE_READERF_ENDOFSTREAM)) { if (s) s->Release(); break; }
@@ -451,35 +544,43 @@ static void DecodeInto(std::shared_ptr<SoundData> sd, std::string path) {
             BYTE* p; DWORD len;
             if (SUCCEEDED(b->Lock(&p, nullptr, &len))) {
                 const float* f = (const float*)p;
-                sd->pcm.insert(sd->pcm.end(), f, f + len / 4);
+                raw.insert(raw.end(), f, f + len / 4);
                 b->Unlock();
             }
             b->Release();
         }
         s->Release();
-        if (sd->pcm.size() > maxSamples) break;
+        if (raw.size() >= maxRaw) { raw.resize(maxRaw); sd->truncated = true; break; }
     }
-    if (mt) mt->Release(); if (rd) rd->Release(); if (attr) attr->Release();
-    if (!sd->pcm.empty() && (srcRate != 48000 || srcCh != 2)) {
-        // conversion -> stéréo 48 kHz (interpolation linéaire)
-        size_t inFrames = sd->pcm.size() / srcCh;
-        size_t outFrames = (size_t)((double)inFrames * 48000.0 / srcRate);
-        std::vector<float> o(outFrames * 2);
+    if (mt) mt->Release();
+    if (rd) rd->Release();
+    if (attr) attr->Release();
+
+    // conversion -> stéréo 48 kHz 16 bits (interpolation linéaire si besoin)
+    if (!raw.empty()) {
+        size_t inFrames = raw.size() / srcCh;
+        bool same = srcRate == 48000 && srcCh == 2;
+        size_t outFrames = same ? inFrames : (size_t)((double)inFrames * 48000.0 / srcRate);
+        sd->pcm.resize(outFrames * 2);
+        auto q = [](float v) { v = Clamp1(v) * 32767.f; return (int16_t)lrintf(v); };
         for (size_t i = 0; i < outFrames; i++) {
+            if (same) { sd->pcm[2 * i] = q(raw[2 * i]); sd->pcm[2 * i + 1] = q(raw[2 * i + 1]); continue; }
             double pos = (double)i * srcRate / 48000.0;
-            size_t a = (size_t)pos; double f = pos - a;
+            size_t a = std::min((size_t)pos, inFrames - 1); double fr = pos - (double)a;
             size_t b = std::min(a + 1, inFrames - 1);
             for (int ch = 0; ch < 2; ch++) {
-                UINT32 sc = srcCh == 1 ? 0 : (UINT32)std::min<UINT32>(ch, srcCh - 1);
-                float va = sd->pcm[a * srcCh + sc], vb = sd->pcm[b * srcCh + sc];
-                o[2 * i + ch] = (float)(va + (vb - va) * f);
+                UINT32 sc = srcCh == 1 ? 0 : std::min<UINT32>((UINT32)ch, srcCh - 1);
+                float va = raw[a * srcCh + sc], vb = raw[b * srcCh + sc];
+                sd->pcm[2 * i + ch] = q((float)(va + (vb - va) * fr));
             }
         }
-        sd->pcm.swap(o);
     }
-    if (sd->pcm.empty()) { sd->err = "Fichier illisible"; sd->state = 2; }
-    else sd->state = 1;
+    if (sd->pcm.empty()) {
+        sd->err = !g_mf.ok ? "Media Foundation absent (Windows N : installe le « Media Feature Pack » de Microsoft)" : "Fichier illisible";
+        sd->state = 2;
+    } else sd->state = 1;
     CoUninitialize();
+    g_decoding--;
 }
 
 static std::shared_ptr<SoundData> GetSound(const std::string& path) {
@@ -488,8 +589,25 @@ static std::shared_ptr<SoundData> GetSound(const std::string& path) {
     if (it != g_sd.end()) return it->second;
     auto sd = std::make_shared<SoundData>();
     g_sd[path] = sd;
+    g_decoding++;
     std::thread(DecodeInto, sd, path).detach();
     return sd;
+}
+// Libère les sons qui ne sont plus dans la liste (un son en cours de lecture finit quand même)
+template <class SoundList> static void PruneSounds(const SoundList& keep) {
+    std::lock_guard<std::mutex> l(g_sdMx);
+    for (auto it = g_sd.begin(); it != g_sd.end();) {
+        bool used = false;
+        for (auto& s : keep) if (s.path == it->first) { used = true; break; }
+        it = used ? std::next(it) : g_sd.erase(it);
+    }
+}
+static size_t CachedSoundCount() { std::lock_guard<std::mutex> l(g_sdMx); return g_sd.size(); }
+// À la fermeture : attend la fin des décodages (ils s'arrêtent dès que g_quit est vrai), puis arrête Media Foundation
+static void MfShutdown() {
+    for (int i = 0; i < 500 && g_decoding.load() > 0; i++) Sleep(10);
+    if (g_mf.ok && g_decoding.load() == 0) g_mf.Shutdown();
+    g_mf.ok = false;
 }
 
 struct PlayCmd { std::shared_ptr<SoundData> sd; float gain; bool stopAll; };
@@ -538,9 +656,10 @@ struct Mixer {
         for (auto& v : voices) {
             if (v.sd->state.load() != 1) continue; // pas encore décodé : il démarrera dès qu'il est prêt
             const auto& p = v.sd->pcm;
+            const float g = v.gain * sg * (1.0f / 32767.f);
             for (size_t i = 0; i < n && v.pos + 1 < p.size(); i++, v.pos += 2) {
-                snd[2 * i] += p[v.pos] * v.gain * sg;
-                snd[2 * i + 1] += p[v.pos + 1] * v.gain * sg;
+                snd[2 * i] += p[v.pos] * g;
+                snd[2 * i + 1] += p[v.pos + 1] * g;
             }
         }
         voices.erase(std::remove_if(voices.begin(), voices.end(), [](const Voice& v) { return v.sd->state.load() == 2 || (v.sd->state.load() == 1 && v.pos + 1 >= v.sd->pcm.size()); }), voices.end());
@@ -578,12 +697,13 @@ struct Mixer {
 
 struct RenderStream {
     IMMDevice* dev = nullptr; IAudioClient* ac = nullptr; IAudioRenderClient* rc = nullptr;
-    UINT32 frames = 0; std::string want, name; bool ok = false;
+    UINT32 frames = 0; std::string want, name, devId; bool ok = false;
     bool open(EDataFlow, const std::string& id, int rule, HANDLE ev) {
         close();
         want = id;
         dev = FindDevice(eRender, id, rule, &name);
         if (!dev) return false;
+        devId = DevId(dev);
         WAVEFORMATEX fmt = FloatFmt();
         HRESULT hr = dev->Activate(MY_IID_IAudioClient, CLSCTX_ALL, nullptr, (void**)&ac);
         DWORD fl = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | (ev ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0);
@@ -598,8 +718,10 @@ struct RenderStream {
     }
     void close() {
         if (ac) ac->Stop();
-        if (rc) rc->Release(); if (ac) ac->Release(); if (dev) dev->Release();
-        rc = nullptr; ac = nullptr; dev = nullptr; ok = false; frames = 0;
+        if (rc) rc->Release();
+        if (ac) ac->Release();
+        if (dev) dev->Release();
+        rc = nullptr; ac = nullptr; dev = nullptr; ok = false; frames = 0; devId.clear();
     }
     bool write(const float* data, UINT32 n) {
         BYTE* p;
@@ -615,7 +737,7 @@ static void MixerThread() {
     // Priorité « audio pro » (évite les craquements)
     typedef HANDLE(WINAPI * AvSet)(LPCWSTR, LPDWORD);
     if (HMODULE av = LoadLibraryW(L"avrt.dll")) {
-        auto f = (AvSet)GetProcAddress(av, "AvSetMmThreadCharacteristicsW");
+        auto f = Proc<AvSet>(av, "AvSetMmThreadCharacteristicsW");
         DWORD idx = 0; if (f) f(L"Pro Audio", &idx);
     }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
@@ -628,7 +750,7 @@ static void MixerThread() {
     ULONGLONG lastOut = 0, lastMon = 0;
     LARGE_INTEGER qf, t0; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&t0);
     double timerFrac = 0;
-    auto cfg = GetCfg(); int ver = g_cfgVer.load();
+    auto cfg = GetCfg(); int ver = g_cfgVer.load(), monDv = g_devVer.load();
 
     while (!g_quit) {
         if (g_cfgVer.load() != ver) { ver = g_cfgVer.load(); cfg = GetCfg(); }
@@ -644,6 +766,11 @@ static void MixerThread() {
         // Retour casque
         bool monWanted = cfg->monId != "none";
         if (mon.ok && (!monWanted || mon.want != cfg->monId)) { mon.close(); SetStatus(g_stMon, ""); }
+        // Mode automatique : suit la sortie par défaut de Windows (casque branché, changement dans Windows...)
+        if (g_devVer.load() != monDv) {
+            monDv = g_devVer.load();
+            if (mon.ok && cfg->monId.empty() && AutoDeviceId(eRender, 0) != mon.devId) { mon.close(); lastMon = 0; }
+        }
         if (monWanted && !mon.ok && now - lastMon > 2000) {
             lastMon = now;
             if (mon.open(eRender, cfg->monId, 0, nullptr)) {
@@ -690,27 +817,44 @@ static void MixerThread() {
 // ---------------------------------------------------------------------------
 static std::atomic<bool> g_capturing{ false };
 static HWND g_hwnd = nullptr;
+
+// Un pas de la détection des raccourcis : cur / prev = état des touches maintenant / au pas précédent.
+// Un raccourci « Ctrl + G » demande Ctrl ; un raccourci « G » marche aussi avec Maj ou Ctrl enfoncés (on court
+// en jeu avec Maj), sauf si un autre raccourci plus précis (« Ctrl + G ») correspond : seul celui-là part.
+// Retourne vrai si l'état affiché a changé.
+static bool HotkeyStep(const bool* cur, const bool* prev, const VConfig& cfg) {
+    const int mods = HkModsHeld(cur);
+    auto held = [&](int hk) { int vk = hk & HK_VK; return vk > 0 && cur[vk] && (mods & hk & HK_MODS) == (hk & HK_MODS); };
+    int best[256]; for (int& b : best) b = -1;   // nb de modificateurs du raccourci le plus précis, par touche
+    auto consider = [&](int hk) { if (held(hk)) best[hk & HK_VK] = std::max(best[hk & HK_VK], HkModCount(hk)); };
+    for (int hk : { cfg.hkVoice, cfg.hkHear, cfg.hkMute, cfg.hkMusic, cfg.hkStop, cfg.hkBlast }) consider(hk);
+    for (auto& p : cfg.presets) consider(p.hotkey);
+    for (auto& s : cfg.sounds) consider(s.hotkey);
+    auto active = [&](int hk) { return held(hk) && HkModCount(hk) == best[hk & HK_VK]; };
+    auto pressed = [&](int hk) { return active(hk) && !prev[hk & HK_VK]; };
+    bool changed = false;
+    if (pressed(cfg.hkVoice)) { g_voiceOn = !g_voiceOn.load(); changed = true; }
+    if (pressed(cfg.hkHear))  { g_hear = !g_hear.load(); changed = true; }
+    if (pressed(cfg.hkMute))  { g_mute = !g_mute.load(); changed = true; }
+    if (pressed(cfg.hkMusic)) { g_musicOn = !g_musicOn.load(); changed = true; }
+    if (pressed(cfg.hkStop))  StopSounds();
+    bool b = active(cfg.hkBlast);
+    if (b != g_blast.load()) { g_blast = b; changed = true; }
+    for (size_t i = 0; i < cfg.presets.size(); i++)
+        if (pressed(cfg.presets[i].hotkey)) { g_preset = (int)i; g_voiceOn = true; changed = true; }
+    for (auto& s : cfg.sounds)
+        if (pressed(s.hotkey)) PlaySound_(s.path, s.volDb);
+    return changed;
+}
+
 static void HotkeyThread() {
     bool prev[256] = {};
     while (!g_quit) {
         Sleep(5);
-        bool cur[256];
+        bool cur[256] = {};
         for (int vk = 1; vk < 256; vk++) cur[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
         if (g_capturing.load()) { memcpy(prev, cur, sizeof prev); g_blast = false; continue; }
-        auto cfg = GetCfg();
-        auto pressed = [&](int vk) { return vk > 0 && vk < 256 && cur[vk] && !prev[vk]; };
-        bool changed = false;
-        if (pressed(cfg->hkVoice)) { g_voiceOn = !g_voiceOn.load(); changed = true; }
-        if (pressed(cfg->hkHear))  { g_hear = !g_hear.load(); changed = true; }
-        if (pressed(cfg->hkMute))  { g_mute = !g_mute.load(); changed = true; }
-        if (pressed(cfg->hkMusic)) { g_musicOn = !g_musicOn.load(); changed = true; }
-        if (pressed(cfg->hkStop))  StopSounds();
-        bool b = cfg->hkBlast > 0 && cur[cfg->hkBlast];
-        if (b != g_blast.load()) { g_blast = b; changed = true; }
-        for (size_t i = 0; i < cfg->presets.size(); i++)
-            if (pressed(cfg->presets[i].hotkey)) { g_preset = (int)i; g_voiceOn = true; changed = true; }
-        for (auto& s : cfg->sounds)
-            if (pressed(s.hotkey)) PlaySound_(s.path, s.volDb);
+        bool changed = HotkeyStep(cur, prev, *GetCfg());
         memcpy(prev, cur, sizeof prev);
         if (changed && g_hwnd) PostMessageW(g_hwnd, WM_NULL, 0, 0);
     }

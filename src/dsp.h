@@ -81,6 +81,11 @@ struct PitchShifter {
     float re[N], im[N];
     int wp = 0, cnt = 0, qp = 0;
     PitchShifter() { for (int i = 0; i < N; i++) win[i] = 0.5f - 0.5f * cosf(2 * PI_F * i / N); }
+    void reset() {
+        memset(ring, 0, sizeof ring); memset(outAcc, 0, sizeof outAcc); memset(outQ, 0, sizeof outQ);
+        memset(lastPh, 0, sizeof lastPh); memset(sumPh, 0, sizeof sumPh);
+        wp = cnt = qp = 0;
+    }
     float run(float x, float ratio) {
         ring[wp] = x; wp = (wp + 1) % N;
         float y = outQ[qp++];
@@ -143,6 +148,7 @@ struct FxChain {
     // porte de bruit
     float env = 0, gateGain = 0;
     PitchShifter pitch;
+    bool pitchRun = false; int pitchWarm = 0; float pitchMix = 0, pitchRatio = 1;
     double ringPhase = 0;
     Biquad hp, lp; float hpSet = -1, lpSet = -1;
     float holdVal = 0; int holdCnt = 0;
@@ -164,8 +170,19 @@ struct FxChain {
             gateGain += (target - gateGain) * (target > gateGain ? 0.01f : 0.0006f);
             x *= gateGain;
         }
-        // 2. hauteur
-        if (fabsf(p.pitch) > 0.01f) x = pitch.run(x, powf(2.f, p.pitch / 12.f));
+        // 2. hauteur. Fondu de 20 ms quand on l'active / la coupe (le vocodeur a ~21 ms de retard sur
+        //    le son direct : basculer d'un coup ferait un clic). À l'activation, on attend que le
+        //    vocodeur soit rempli avant le fondu.
+        const bool pOn = fabsf(p.pitch) > 0.01f;
+        if (pOn) pitchRatio = powf(2.f, p.pitch / 12.f);
+        if (pOn && !pitchRun) { pitch.reset(); pitchRun = true; pitchWarm = PitchShifter::N; }
+        if (pitchRun) {
+            float wet = pitch.run(x, pitchRatio);
+            if (pitchWarm > 0) pitchWarm--;
+            else pitchMix = pOn ? std::min(1.f, pitchMix + 1.f / 960) : std::max(0.f, pitchMix - 1.f / 960);
+            x += (wet - x) * pitchMix;
+            if (!pOn && pitchMix <= 0) { pitchRun = false; pitchWarm = 0; }
+        }
         // 3. robot (modulation en anneau)
         if (p.robotHz > 0.5f) {
             ringPhase += p.robotHz / FS; if (ringPhase >= 1) ringPhase -= 1;

@@ -11,7 +11,7 @@ IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
 FLAGS="-O2 -std=c++20 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc"
-LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lcomdlg32 -lmfplat -lmfreadwrite -lmfuuid -luuid -lpropsys"
+LIBS="-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lcomdlg32 -lmfuuid -luuid -lpropsys"
 
 # Dear ImGui, version figée
 if [ ! -f third_party/imgui/imgui.h ]; then
@@ -37,7 +37,8 @@ if [ "$1" = "test" ] || [ "$1" = "all" ]; then
   ${HOSTCXX:-g++} -O2 -std=c++20 test/dsp_test.cpp -o out/dsp_test && ./out/dsp_test
   echo "== Tests du mélangeur (sous Wine si disponible)"
   $CXX $FLAGS test/mixer_test.cpp -o out/mixer_test.exe -static $LIBS
-  if command -v wine64 >/dev/null 2>&1; then (cd out && wine64 mixer_test.exe); else echo "(wine64 absent : lance out/mixer_test.exe sous Windows)"; fi
+  WINE=$(command -v wine64 || command -v wine || true)
+  if [ -n "$WINE" ] && [ -z "$NO_WINE" ]; then (cd out && "$WINE" mixer_test.exe); else echo "(Wine absent : lance out/mixer_test.exe sous Windows)"; fi
 fi
 if [ "$1" = "installer" ] || [ "$1" = "all" ]; then
   makensis -V2 -INPUTCHARSET UTF8 installer/CamraVoice.nsi

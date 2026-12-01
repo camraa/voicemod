@@ -12,7 +12,7 @@ ManifestDPIAware true
 !define VERSION   "1.0.0"
 !define PUBLISHER "Camra"
 !define WEBSITE   "https://camra.fr"
-!define CABLE_URL "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip"
+!define CABLE_PACK "45"   ; dernière version connue ; vbcable.ps1 prend la plus récente publiée sur vb-audio.com
 !define CABLE_PAGE "https://vb-audio.com/Cable/"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPKEY}"
 
@@ -91,6 +91,8 @@ Section "${APPNAME}" SecApp
   Sleep 300
   SetOutPath "$INSTDIR"
   File "..\out\${EXENAME}"
+  File "/oname=Licence.txt" "..\LICENSE"
+  File "..\THIRD_PARTY_LICENSES.txt"
   WriteUninstaller "$INSTDIR\Desinstaller ${APPNAME}.exe"
 
   SetShellVarContext all
@@ -126,15 +128,27 @@ Section "VB-Cable (câble audio virtuel, gratuit)" SecCable
   DetailPrint "Sauvegarde de tes périphériques audio par défaut..."
   ExecWait '"$INSTDIR\${EXENAME}" --save-audio-defaults "$PLUGINSDIR\audio_defaults.txt"' $1
 
-  ; 2. téléchargement depuis le site officiel
+  ; 2. téléchargement depuis le site officiel (dernière version), puis vérification de la signature
+  ;    numérique de VB-Audio : un fichier non signé ou modifié n'est jamais lancé
   DetailPrint "Téléchargement de VB-Cable depuis vb-audio.com..."
-  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '${CABLE_URL}' -OutFile '$PLUGINSDIR\vbcable.zip'; Expand-Archive -Force '$PLUGINSDIR\vbcable.zip' '$PLUGINSDIR\vbcable'"`
+  SetOutPath "$PLUGINSDIR"
+  File "vbcable.ps1"
+  SetOutPath "$INSTDIR"
+  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\vbcable.ps1" -Dest "$PLUGINSDIR\vbcable" -KnownPack ${CABLE_PACK}`
   Pop $1
-  IfFileExists "$PLUGINSDIR\vbcable\VBCABLE_Setup_x64.exe" +5 0
+  ${If} $1 == 3
+    DetailPrint "Signature de VB-Cable invalide : installation annulée."
+    MessageBox MB_YESNO|MB_ICONSTOP "Le fichier VB-Cable téléchargé n'a pas une signature valide de VB-Audio : par sécurité, il n'a pas été lancé.$\r$\n$\r$\nOuvrir la page de téléchargement officielle pour l'installer à la main ?" /SD IDNO IDNO +2
+      ExecShell "open" "${CABLE_PAGE}"
+    Return
+  ${EndIf}
+  ${If} $1 != 0
+  ${OrIfNot} ${FileExists} "$PLUGINSDIR\vbcable\VBCABLE_Setup_x64.exe"
     DetailPrint "Téléchargement de VB-Cable impossible."
     MessageBox MB_YESNO|MB_ICONEXCLAMATION "Impossible de télécharger VB-Cable (pas d'Internet ?).$\r$\n$\r$\n${APPNAME} est installé, mais il faut VB-Cable pour que les jeux reçoivent ta voix. Ouvrir la page de téléchargement officielle ?" /SD IDNO IDNO +2
       ExecShell "open" "${CABLE_PAGE}"
     Return
+  ${EndIf}
 
   ; 3. installation silencieuse, sinon fenêtre de VB-Cable (bouton « Install Driver »)
   DetailPrint "Installation de VB-Cable..."
@@ -172,6 +186,8 @@ Section "Uninstall"
   Pop $1
   Sleep 300
   Delete "$INSTDIR\${EXENAME}"
+  Delete "$INSTDIR\Licence.txt"
+  Delete "$INSTDIR\THIRD_PARTY_LICENSES.txt"
   Delete "$INSTDIR\Desinstaller ${APPNAME}.exe"
   RMDir "$INSTDIR"
   SetShellVarContext all

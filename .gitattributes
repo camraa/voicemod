@@ -5,3 +5,6 @@
 *.ico binary
 *.bmp binary
 *.png binary
+*.ps1 text eol=crlf
+*.yml text eol=lf
+*.txt text
