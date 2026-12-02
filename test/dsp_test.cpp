@@ -94,6 +94,68 @@ int main() {
         check(b, jump < 0.05f);
     }
 
+    // ---------- Nouveaux effets ----------
+    auto Mag = [](const std::vector<float>& v, size_t from, float f) {
+        double re = 0, im = 0;
+        for (size_t i = from; i < v.size(); i++) { double a = 2 * M_PI * f * i / FS; re += v[i] * cos(a); im += v[i] * sin(a); }
+        return (float)(sqrt(re * re + im * im) / (v.size() - from));
+    };
+    auto Finite = [](const std::vector<float>& v) { for (float y : v) if (!std::isfinite(y)) return false; return true; };
+    { FxParams p; p.gate = 0; p.formantOn = 1; p.formant = 5; auto v = RunSine(p, 220, 0.5f);
+      float got = Freq(v, 4800); char b[120]; snprintf(b, sizeof b, "Timbre seul (+5) : la note reste à 220 Hz (%.0f Hz mesurés)", got);
+      check(b, fabsf(got - 220) < 6 && Rms(v, 4800, 48000) > 0.1f); }
+    { FxParams p; p.gate = 0; p.pitch = 5; p.formantOn = 1; p.formant = 0; auto v = RunSine(p, 220, 0.5f);
+      float want = 220 * powf(2, 5 / 12.f), got = Freq(v, 4800);
+      char b[120]; snprintf(b, sizeof b, "Hauteur +5 avec timbre gardé : %.0f Hz (attendu %.0f Hz)", got, want);
+      check(b, fabsf(got - want) / want < 0.04f); }
+    { FxParams p; p.gate = 0; p.autotune = 1; auto v = RunSine(p, 452, 0.4f, 2);
+      float got = Freq(v, 48000); char b[120]; snprintf(b, sizeof b, "Autotune : 452 Hz corrigé vers La 440 Hz (%.0f Hz mesurés)", got);
+      check(b, fabsf(got - 440) < 6); }
+    { FxParams p; p.gate = 0; p.autotune = 1; p.tuneKey = 0; p.tuneScale = 1; auto v = RunSine(p, 285, 0.4f, 2);
+      float got = Freq(v, 48000); char b[120]; snprintf(b, sizeof b, "Autotune en Do majeur : 285 Hz vers Ré 293,7 Hz (%.0f Hz mesurés)", got);
+      check(b, fabsf(got - 293.7f) < 6); }
+    { FxParams p; p.gate = 0; p.harmony = 1; p.harmonyType = 0; auto v = RunSine(p, 220, 0.4f);
+      float third = Mag(v, 9600, 220 * powf(2, 4 / 12.f)), fifth = Mag(v, 9600, 220 * powf(2, 7 / 12.f)), off = Mag(v, 9600, 250);
+      check("Harmonies (accord majeur) : tierce et quinte présentes", third > 5 * off && fifth > 5 * off && Finite(v)); }
+    { FxParams p; p.gate = 0; p.vocoder = 1; p.vocoderHz = 110; FxChain c; std::vector<float> v;
+      for (int i = 0; i < 48000 * 2; i++) {
+          float t = i / FS, x = 0;
+          if (i < 48000) for (int h = 1; h < 12; h++) x += 0.2f * sinf(2 * PI_F * 150 * h * t) / h;
+          v.push_back(c.run(x, p));
+      }
+      float talk = Rms(v, 12000, 48000), after = Rms(v, 48000 + 24000, 96000);
+      char b[120]; snprintf(b, sizeof b, "Vocodeur : son pendant la voix (%.3f), silence après (%.4f)", talk, after);
+      check(b, Finite(v) && talk > 0.05f && talk < 2 && after < 0.01f); }
+    { FxParams p; p.gate = 0; p.bassDb = 12; auto lo = RunSine(p, 80, 0.1f); FxParams q; q.gate = 0; q.trebleDb = 12; auto lo2 = RunSine(q, 80, 0.1f);
+      float g1 = Rms(lo, 4800, 48000) / 0.0707f, g2 = Rms(lo2, 4800, 48000) / 0.0707f;
+      char b[120]; snprintf(b, sizeof b, "Égaliseur : graves +12 dB = x%.1f à 80 Hz, aigus +12 dB = x%.2f à 80 Hz", g1, g2);
+      check(b, g1 > 3.0f && g1 < 4.5f && fabsf(g2 - 1) < 0.15f); }
+    { FxParams p; p.gate = 0; p.tremolo = 1; p.tremRate = 4; auto v = RunSine(p, 300, 0.5f);
+      float lo = 9, hi = 0; for (int w = 0; w < 40; w++) { float r = Rms(v, 4800 + w * 960, 4800 + (w + 1) * 960); lo = std::min(lo, r); hi = std::max(hi, r); }
+      check("Tremolo : le volume pulse", lo < 0.3f * hi); }
+    { FxParams p; p.gate = 0; p.comp = 1; auto loud = RunSine(p, 300, 0.5f), soft = RunSine(p, 300, 0.05f);
+      float ratio = Rms(loud, 24000, 48000) / Rms(soft, 24000, 48000);
+      char b[120]; snprintf(b, sizeof b, "Compresseur : écart fort / faible ramené de x10 à x%.1f", ratio);
+      check(b, ratio < 5); }
+    for (int k = 0; k < 6; k++) {               // chorus, flanger, phaser, vibrato, chuchotement, autotune lent
+        FxParams p; p.gate = 0;
+        const char* name[6] = { "Chorus", "Flanger", "Phaser", "Vibrato", "Chuchotement", "Autotune 30 %" };
+        if (k == 0) p.chorus = 1; if (k == 1) p.flanger = 1; if (k == 2) p.phaser = 1;
+        if (k == 3) p.vibrato = 1; if (k == 4) { p.whisper = 1; p.formantOn = 1; } if (k == 5) p.autotune = 0.3f;
+        auto v = RunSine(p, 220, 0.4f, 2); float r = Rms(v, 9600, 96000);
+        char b[120]; snprintf(b, sizeof b, "%s : stable (niveau %.2f)", name[k], r);
+        check(b, Finite(v) && r > 0.02f && r < 1.2f);
+    }
+    for (int t = 1; t <= 5; t++) {              // ambiances : un fond même sans voix, à volume raisonnable
+        FxParams p; p.gate = 0; p.ambience = (float)t; p.ambienceDb = 0;
+        FxChain c; std::vector<float> v; for (int i = 0; i < 48000 * 3; i++) v.push_back(c.run(0.f, p));
+        float r = Rms(v, 0, v.size());
+        char b[120]; snprintf(b, sizeof b, "Ambiance %d : fond sonore sans voix (niveau %.3f)", t, r);
+        check(b, Finite(v) && r > 0.003f && r < 0.6f);
+        FxChain m; m.allowAmbience = false; float s = 0; for (int i = 0; i < 4800; i++) s += fabsf(m.run(0.f, p));
+        if (t == 1) check("Ambiance absente du flux musique", s == 0);
+    }
+
     // Toutes les voix : stables, pas de NaN, pas d'explosion
     for (auto& d : DefaultPresets()) {
         FxChain c; bool ok = true; float pk = 0; FxParams p = d.fx; p.gate = 0; p.denoise = 1;   // avec la réduction de bruit
