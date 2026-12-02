@@ -8,7 +8,7 @@
 set -e
 cd "$(dirname "$0")"
 IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
-CAMRA_UI_REV=b949327eca42649ec60c147a1c2f6c933d2ff566   # code commun (camraa/camra-ui)
+CAMRA_UI_REV=eaca640f21fafb8688fd0d77652b5faffbb4278a   # code commun (camraa/camra-ui)
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
 RNNOISE_REV=6cbfd53eb348a8d394e0757b4025c6ded34eb2b6

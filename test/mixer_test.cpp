@@ -132,7 +132,7 @@ int main() {
     }
     // 10) sauvegarde
     VConfig s = c; s.presets[2].hotkey = 'G' | HK_CTRL | HK_ALT; s.presets[2].fx.pitch = -7.5f; s.musicExe = "chrome.exe"; s.hkBlast = VK_XBUTTON2;
-    s.sounds.push_back({ "Sirène", full, -3, VK_F5 }); s.monId = "none";
+    s.sounds.push_back({ "Sirène", full, -3, VK_F5 }); s.monId = "none"; s.voicesVer = 2;   // nouvelles voix déjà proposées
     SaveConfig(s); VConfig r; LoadConfig(r);
     r.musicOn = s.musicOn; r.micMuted = s.micMuted;
     check("sauvegarde puis rechargement identiques", r == s);
