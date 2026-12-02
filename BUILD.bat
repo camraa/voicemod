@@ -11,7 +11,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
 rem code commun (camraa/camra-ui)
-set CAMRA_UI_REV=307e7c29b91c48412bdb69d30a2f2c347c68be92
+set CAMRA_UI_REV=b949327eca42649ec60c147a1c2f6c933d2ff566
 set RNNOISE_REV=6cbfd53eb348a8d394e0757b4025c6ded34eb2b6
 rem ---- compilateur g++ (MinGW-w64) : installe automatiquement s'il manque
 where g++ >nul 2>nul && goto :havegcc
@@ -35,7 +35,7 @@ set "PATH=%ProgramFiles%\Git\cmd;%PATH%"
 :havegit
 set FLAGS=-O2 -std=c++20 -DUNICODE -D_UNICODE -DNDEBUG -Ithird_party/imgui -Ithird_party/imgui/backends -Ithird_party/camra-ui -Ithird_party/rnnoise/include -Isrc
 set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"
-set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lcomdlg32 -lmfuuid -luuid -lpropsys -lwinhttp -lversion
+set LIBS=-ld3d11 -ldxgi -ld3dcompiler -lwinmm -ldwmapi -lgdi32 -luser32 -limm32 -lshell32 -ladvapi32 -lole32 -loleaut32 -lcomdlg32 -lmfuuid -luuid -lpropsys -lwinhttp -lversion -lbcrypt
 
 if not exist third_party\imgui\imgui.h (
   echo == Telechargement de Dear ImGui

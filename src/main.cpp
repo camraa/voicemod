@@ -13,7 +13,7 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include "macui.h"          // third_party/camra-ui (code commun)
-#include "camra_update.h"   // prévient des nouvelles versions
+#include "camra_update_ui.h"   // mises à jour : bouton Installer / Redémarrer
 
 static VConfig g_edit;
 
@@ -790,10 +790,9 @@ static void DrawUI() {
     float mw = ImGui::GetContentRegionAvail().x;
     bool update = camra::Updates().Available();
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - (update ? 192 : 150) * S_);
-    if (update) {   // nouvelle version publiée dans les Releases : bouton vers la page de téléchargement
-        std::string label = "Version " + camra::Updates().Latest() + " dispo";
-        if (mac::Pill(label.c_str(), C_ACCENT, ImVec2(mw, 30 * S_))) camra::Updates().OpenPage();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ouvrir la page de téléchargement (tu as la %s)", camra::Updates().Current().c_str());
+    if (update) {   // nouvelle version publiée : Installer -> Téléchargement -> Redémarrer
+        camra::UpdateButton(mw, 30 * S_, C_ACCENT, "Camra-Voice.exe", "Camra-Voice-Setup.exe",
+                            [] { g_quitRequested = true; DestroyWindow(g_hwnd); });
         ImGui::Dummy(ImVec2(0, 4 * S_));
     }
     Meter("Mon micro", g_dispMic, mw);
@@ -957,6 +956,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     StopDeviceWatch();
     MfShutdown();         // attend d'abord la fin des décodages de sons en cours
     if (mtx) CloseHandle(mtx);
+    camra::Updates().FinishAtExit();   // mise à jour prête : relance la nouvelle version
     return 0;
 }
 #endif
