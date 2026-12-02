@@ -96,6 +96,7 @@ struct VConfig {
     bool soundsMonitor = true;
     int hkVoice = 0, hkHear = 0, hkMute = 0, hkMusic = 0, hkBlast = 0, hkStop = 0;
     bool closeToTray = true, trayHintShown = false;
+    int voicesVer = 0;                 // 2 = les voix ajoutées en 1.4.0 ont été proposées
     bool operator==(const VConfig&) const = default;
 };
 
@@ -629,6 +630,7 @@ struct Voice { std::shared_ptr<SoundData> sd; size_t pos; float gain; bool monit
 
 struct Mixer {
     FxChain voiceFx, musicFx;
+    Mixer() { musicFx.allowAmbience = false; }   // l'ambiance (vent, pluie...) va seulement sur la voix
     std::vector<Voice> voices;
     std::vector<float> mic, mus, snd, preview;
 

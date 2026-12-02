@@ -11,7 +11,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set IMGUI_REV=d3b36a875f0f7e7446b99606ca3d6df27b7dad7a
 rem code commun (camraa/camra-ui)
-set CAMRA_UI_REV=b949327eca42649ec60c147a1c2f6c933d2ff566
+set CAMRA_UI_REV=eaca640f21fafb8688fd0d77652b5faffbb4278a
 set RNNOISE_REV=6cbfd53eb348a8d394e0757b4025c6ded34eb2b6
 rem ---- compilateur g++ (MinGW-w64) : installe automatiquement s'il manque
 where g++ >nul 2>nul && goto :havegcc

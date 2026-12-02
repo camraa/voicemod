@@ -73,6 +73,17 @@ static void ResetPresets(VConfig& c) {
     for (auto& d : DefaultPresets()) { Preset p; p.name = d.name; p.fx = d.fx; c.presets.push_back(p); }
 }
 
+// Voix fournies ajoutées depuis : proposées une seule fois aux réglages existants (rien n'est remplacé,
+// une voix du même nom déjà présente est gardée telle quelle)
+static void AddNewDefaultVoices(VConfig& c) {
+    if (c.voicesVer >= 2) return;
+    for (auto& d : DefaultPresets())
+        if (std::none_of(c.presets.begin(), c.presets.end(), [&](const Preset& p) { return p.name == d.name; })) {
+            Preset p; p.name = d.name; p.fx = d.fx; c.presets.push_back(p);
+        }
+    c.voicesVer = 2;
+}
+
 static std::string CleanLine(std::string s) { for (auto& ch : s) if (ch == '\n' || ch == '\r') ch = ' '; return s; }
 
 // Une voix au format des réglages (aussi utilisé pour l'export / import des voix)
@@ -137,10 +148,10 @@ static void SaveConfig(const VConfig& c) {
     auto clean = [](std::string s) { for (auto& ch : s) if (ch == '\n' || ch == '\r') ch = ' '; return s; };
     fprintf(f, "# Camra Voice\nversion=1\nmicId=%s\noutId=%s\nmonId=%s\nvoiceOn=%d\nhear=%d\npreset=%d\n"
                "musicExe=%s\nmusicDb=%g\nmusicSat=%d\nmusicFx=%d\nmusicMuteMic=%d\nsoundsDb=%g\nsoundsMonitor=%d\n"
-               "hkVoice=%d\nhkHear=%d\nhkMute=%d\nhkMusic=%d\nhkBlast=%d\nhkStop=%d\ncloseToTray=%d\ntrayHintShown=%d\n",
+               "hkVoice=%d\nhkHear=%d\nhkMute=%d\nhkMusic=%d\nhkBlast=%d\nhkStop=%d\ncloseToTray=%d\ntrayHintShown=%d\nvoicesVer=%d\n",
             clean(c.micId).c_str(), clean(c.outId).c_str(), clean(c.monId).c_str(), c.voiceOn, c.hearMyself, c.preset,
             clean(c.musicExe).c_str(), c.musicDb, c.musicSat, c.musicFx, c.musicMuteMic, c.soundsDb, c.soundsMonitor,
-            c.hkVoice, c.hkHear, c.hkMute, c.hkMusic, c.hkBlast, c.hkStop, c.closeToTray, c.trayHintShown);
+            c.hkVoice, c.hkHear, c.hkMute, c.hkMusic, c.hkBlast, c.hkStop, c.closeToTray, c.trayHintShown, c.voicesVer);
     for (auto& p : c.presets) WritePreset(f, p);
     for (auto& s : c.sounds)
         fprintf(f, "[sound]\nname=%s\npath=%s\nvolDb=%g\nhotkey=%d\n", clean(s.name).c_str(), clean(s.path).c_str(), s.volDb, s.hotkey);
@@ -175,10 +186,12 @@ static bool LoadConfig(VConfig& c) {
             else if (k == "hkVoice") c.hkVoice = CleanHk(iv); else if (k == "hkHear") c.hkHear = CleanHk(iv); else if (k == "hkMute") c.hkMute = CleanHk(iv);
             else if (k == "hkMusic") c.hkMusic = CleanHk(iv); else if (k == "hkBlast") c.hkBlast = CleanHk(iv); else if (k == "hkStop") c.hkStop = CleanHk(iv);
             else if (k == "closeToTray") c.closeToTray = iv; else if (k == "trayHintShown") c.trayHintShown = iv;
+            else if (k == "voicesVer") c.voicesVer = iv;
         }
     }
     fclose(f);
     if (c.presets.empty()) ResetPresets(c);
+    AddNewDefaultVoices(c);
     if (c.preset < 0 || c.preset >= (int)c.presets.size()) c.preset = 0;
     return true;
 }
@@ -525,6 +538,64 @@ static void TabVoice() {
     ImGui::EndDisabled();
     slider("Réverbération", &f.reverb, 0, 1, f.reverb < 0.001f ? "off" : "%.2f");
     ImGui::BeginDisabled(f.reverb < 0.001f); slider("Taille de la pièce", &f.roomSize, 0, 1, "%.2f"); ImGui::EndDisabled();
+    ImGui::EndChild();
+
+    // Réglages en pourcentage (0..1 stocké) et listes déroulantes (nombre stocké en float)
+    auto pct = [&](const char* lab, float* v, const char* tip = nullptr) {
+        float x = *v * 100; ImGui::SetNextItemWidth(half * 0.62f);
+        if (ImGui::SliderFloat(lab, &x, 0, 100, x < 0.5f ? "off" : "%.0f %%")) *v = x / 100;
+        if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    };
+    auto combo = [&](const char* lab, float* v, const char* items) {
+        int i = (int)(*v + 0.5f); ImGui::SetNextItemWidth(half * 0.62f);
+        if (ImGui::Combo(lab, &i, items)) *v = (float)i;
+    };
+    ImGui::Dummy(ImVec2(0, 6 * S_));
+    ImGui::BeginChild("##c3", ImVec2(half, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoBackground);
+    SectionTitle("PERSONNAGE");
+    bool fo = f.formantOn > 0.5f;
+    if (mac::Switch("Garder un timbre naturel", &fo)) f.formantOn = fo ? 1.f : 0.f;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Change la hauteur sans effet « hélium » : bébé, enfant, voix d'homme ou de femme");
+    ImGui::BeginDisabled(!fo);
+    slider("Timbre", &f.formant, -12, 12, "%+.1f", "Taille de la gorge : négatif = colosse, positif = enfant / bébé");
+    ImGui::EndDisabled();
+    bool wh = f.whisper > 0.5f;
+    if (mac::Switch("Chuchotement", &wh)) f.whisper = wh ? 1.f : 0.f;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ta voix devient un souffle (fantôme, secret)");
+    pct("Vibrato", &f.vibrato, "La voix tremble en hauteur (vieillard, extraterrestre, sous l'eau)");
+    ImGui::BeginDisabled(f.vibrato < 0.005f); slider("Vitesse vibrato", &f.vibRate, 0.5f, 12, "%.1f Hz"); ImGui::EndDisabled();
+    SectionTitle("MUSIQUE");
+    pct("Autotune", &f.autotune, "Corrige ta voix sur les notes justes. 100 % = effet robotique des chanteurs");
+    ImGui::BeginDisabled(f.autotune < 0.005f);
+    combo("Tonalité", &f.tuneKey, "Do\0Do#\0Ré\0Ré#\0Mi\0Fa\0Fa#\0Sol\0Sol#\0La\0La#\0Si\0");
+    combo("Gamme", &f.tuneScale, "Toutes les notes\0Majeure\0Mineure\0");
+    ImGui::EndDisabled();
+    pct("Harmonies", &f.harmony, "Ajoute 2 voix qui chantent avec toi");
+    ImGui::BeginDisabled(f.harmony < 0.005f);
+    combo("Accord", &f.harmonyType, "Accord majeur\0Accord mineur\0Octaves (grave + aiguë)\0Quinte + octave grave\0");
+    ImGui::EndDisabled();
+    pct("Vocodeur", &f.vocoder, "Ta voix pilote un synthé (voix de robot musicale)");
+    ImGui::BeginDisabled(f.vocoder < 0.005f); slider("Note du vocodeur", &f.vocoderHz, 50, 400, "%.0f Hz"); ImGui::EndDisabled();
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("##c4", ImVec2(half, 0), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoBackground);
+    SectionTitle("ÉGALISEUR");
+    slider("Graves", &f.bassDb, -15, 15, "%+.0f dB");
+    slider("Médiums", &f.midDb, -15, 15, "%+.0f dB");
+    slider("Aigus", &f.trebleDb, -15, 15, "%+.0f dB");
+    pct("Compresseur", &f.comp, "Voix plus égale et plus présente (radio, streamer)");
+    SectionTitle("MODULATION");
+    pct("Chorus", &f.chorus, "Voix doublée, plus large");
+    pct("Flanger", &f.flanger, "Souffle d'avion à réaction");
+    pct("Phaser", &f.phaser, "Son qui tourbillonne");
+    ImGui::BeginDisabled(f.chorus < 0.005f && f.flanger < 0.005f && f.phaser < 0.005f);
+    slider("Vitesse", &f.modRate, 0.05f, 5, "%.2f Hz"); ImGui::EndDisabled();
+    pct("Tremolo", &f.tremolo, "Le volume pulse");
+    ImGui::BeginDisabled(f.tremolo < 0.005f); slider("Vitesse tremolo", &f.tremRate, 0.5f, 15, "%.1f Hz"); ImGui::EndDisabled();
+    SectionTitle("AMBIANCE");
+    combo("Fond sonore", &f.ambience, "Aucun\0Vent\0Pluie\0Grésillement radio\0Vaisseau spatial\0Bulles sous l'eau\0");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bruit de fond fabriqué par l'app (aucun fichier son), entendu même quand tu ne parles pas");
+    ImGui::BeginDisabled(f.ambience < 0.5f); slider("Volume du fond", &f.ambienceDb, -40, 0, "%.0f dB"); ImGui::EndDisabled();
     ImGui::EndChild();
 }
 
