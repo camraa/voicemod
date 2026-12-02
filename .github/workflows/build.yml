@@ -64,5 +64,5 @@ jobs:
             gh release upload "v$ver" pub/* --clobber
           else
             printf '%s\n\n%s\n' "Télécharge l'exe ci-dessous : rien à installer pour le compiler." "Compilé par GitHub Actions à partir du code (commit ${GITHUB_SHA:0:7}). Non signé : SmartScreen peut afficher un avertissement (Informations complémentaires > Exécuter quand même)." > notes.md
-            gh release create "v$ver" pub/* --title "Camra Voice $ver" --notes-file notes.md --target "$GITHUB_SHA"
+            gh release create "v$ver" pub/* --title "Camra Voice $ver" --notes-file notes.md --generate-notes --target "$GITHUB_SHA"
           fi

@@ -9,7 +9,7 @@ ManifestDPIAware true
 !define APPNAME   "Camra Voice"
 !define APPKEY    "CamraVoice"
 !define EXENAME   "Camra Voice.exe"
-!define VERSION   "1.2.0"
+!define VERSION   "1.3.0"
 !define PUBLISHER "Camra"
 !define WEBSITE   "https://camra.fr"
 !define CABLE_PACK "45"   ; dernière version connue ; vbcable.ps1 prend la plus récente publiée sur vb-audio.com
@@ -61,6 +61,12 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${PUBLISHER}"
 ; Lance l'app avec les droits normaux (pas ceux de l'installateur)
 Function LaunchApp
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXENAME}"'
+FunctionEnd
+
+; Mise à jour lancée depuis l'app (installation silencieuse /S) : on relance l'app à la fin
+Function .onInstSuccess
+  IfSilent 0 +2
+  Call LaunchApp
 FunctionEnd
 
 Function .onInit
